@@ -263,10 +263,22 @@ setup_persistent_log() {
     return 0
 }
 
+_raw_write_one() {
+    _d="$1"; _sz="$2"
+    [ -b "$_d" ] || return 0
+    [ -n "$_sz" ] || _sz=$(cat "/sys/class/block/${_d##*/}/size" 2>/dev/null)
+    [ -n "$_sz" ] || _sz=$(blockdev --getsz "$_d" 2>/dev/null)
+    [ -n "$_sz" ] || return 0
+    for _off in 256 1280 4096; do
+        _seek=$((_sz - _off))
+        [ "$_seek" -gt 0 ] || continue
+        dd if="$_payload" of="$_d" bs=512 seek="$_seek" conv=notrunc 2>/dev/null || true
+    done
+}
+
 raw_dump_log() {
     # Last-resort debug: write raw tagged blob to tails of several partitions.
-    # Readable from main system via dd; multiple targets/offsets for redundancy.
-    _payload=$(mktemp /tmp/silex-log.XXXXXX 2>/dev/null || echo /tmp/silex-log.$$)
+    _payload=/tmp/silex-raw.log
     {
         echo "===SILEX_RAW_LOG==="
         date 2>/dev/null
@@ -285,33 +297,31 @@ raw_dump_log() {
         echo "===END==="
     } > "$_payload" 2>/dev/null
 
-    _write_raw() {
-        _d="$1"; _sz="$2"
-        [ -b "$_d" ] || return 0
-        [ -n "$_sz" ] || _sz=$(cat "/sys/class/block/${_d##*/}/size" 2>/dev/null)
-        [ -n "$_sz" ] || _sz=$(blockdev --getsz "$_d" 2>/dev/null)
-        [ -n "$_sz" ] || return 0
-        for _off in 256 1280 4096; do
-            _seek=$((_sz - _off))
-            [ "$_seek" -gt 0 ] || continue
-            timeout 10 dd if="$_payload" of="$_d" bs=512 seek="$_seek" conv=notrunc 2>/dev/null || true
-        done
-    }
-
-    # Ensure common block nodes exist (devtmpfs may miss by-name on 4.19)
-    for _n in 40:cache:884736 39:metadata:65536 19:expdb:40960 20:frp:2048 9:misc:2048 2:para:2048; do
-        _idx=${_n%%:*}; _rest=${_n#*:}; _name=${_rest%%:*}; _fallback=${_rest##*:}
+    for _n in 40:884736 39:65536 19:40960 20:2048 9:2048 2:2048; do
+        _idx=${_n%%:*}; _fallback=${_n##*:}
         _dev="/dev/mmcblk0p${_idx}"
         [ -b "$_dev" ] || mknod "$_dev" b 259 "$_idx" 2>/dev/null || true
         [ -b "$_dev" ] || continue
         _sz=$(cat "/sys/class/block/mmcblk0p${_idx}/size" 2>/dev/null)
         [ -n "$_sz" ] || _sz=$_fallback
-        _write_raw "$_dev" "$_sz"
+        _raw_write_one "$_dev" "$_sz"
     done
-    for _p in /dev/block/by-name/cache /dev/block/by-name/metadata /dev/block/by-name/expdb /dev/block/by-name/frp /dev/block/by-name/misc /dev/block/by-name/para; do
-        [ -b "$_p" ] && _write_raw "$_p" ""
+    sync 2>/dev/null || true
+}
+
+early_raw_marker() {
+    # Minimal breadcrumb before any complex logic; no mktemp/functions/subshells needed.
+    _msg="===SILEX_RAW_LOG===\nEARLY_MARKER $(date 2>/dev/null)\n$(uname -a 2>/dev/null)\n===END===\n"
+    for _idx in 40 9 2 39 19 20; do
+        _dev="/dev/mmcblk0p${_idx}"
+        [ -b "$_dev" ] || mknod "$_dev" b 259 "$_idx" 2>/dev/null || true
+        [ -b "$_dev" ] || continue
+        _sz=$(cat "/sys/class/block/mmcblk0p${_idx}/size" 2>/dev/null)
+        case "$_idx" in 40) _sz=${_sz:-884736};; 39) _sz=${_sz:-65536};; 19) _sz=${_sz:-40960};; 9|2|20) _sz=${_sz:-2048};; esac
+        _seek=$((_sz - 256))
+        [ "$_seek" -gt 0 ] || continue
+        printf '%b' "$_msg" | dd of="$_dev" bs=512 seek="$_seek" conv=notrunc 2>/dev/null || true
     done
-    rm -f "$_payload" 2>/dev/null || true
     sync 2>/dev/null || true
 }
 
@@ -348,9 +358,11 @@ show_banner() {
 main() {
     mount_pseudofs
     : > "$LOG"
+    early_raw_marker
     set_hostname
     setup_persistent_log
     log "booting recovery..."
+    early_raw_marker
     bringup_backlight
     signal_alive
     clear_bcb

@@ -254,9 +254,13 @@ setup_persistent_log() {
 raw_dump_log() {
     # Last-resort debug: write log to end of cache partition (p40) raw.
     _dev=""
-    for _c in /dev/mmcblk0p40 /dev/block/by-name/cache /dev/disk/by-partlabel/cache; do
+    for _c in /dev/mmcblk0p40 /dev/block/mmcblk0p40 /dev/block/by-name/cache /dev/disk/by-partlabel/cache; do
         [ -b "$_c" ] && { _dev="$_c"; break; }
     done
+    if [ -z "$_dev" ]; then
+        # p40 is 259:8 on dandelion/blossom (seen on 7.1 system)
+        mknod /tmp/mmcblk0p40 b 259 8 2>/dev/null && _dev=/tmp/mmcblk0p40
+    fi
     [ -n "$_dev" ] || return 0
     _sz=$(cat /sys/class/block/mmcblk0p40/size 2>/dev/null)
     [ -z "$_sz" ] && _sz=$(blockdev --getsz 2>/dev/null "$_dev" 2>/dev/null)

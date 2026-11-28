@@ -263,22 +263,43 @@ setup_persistent_log() {
     return 0
 }
 
-_raw_write_one() {
-    _d="$1"; _sz="$2"
-    [ -b "$_d" ] || return 0
-    [ -n "$_sz" ] || _sz=$(cat "/sys/class/block/${_d##*/}/size" 2>/dev/null)
-    [ -n "$_sz" ] || _sz=$(blockdev --getsz "$_d" 2>/dev/null)
-    [ -n "$_sz" ] || return 0
-    for _off in 256 1280 4096; do
-        _seek=$((_sz - _off))
+early_raw_marker() {
+    _msg="===SILEX_RAW_LOG===
+EARLY_MARKER $(date 2>/dev/null)
+$(cat /proc/cmdline 2>/dev/null)
+===RECOVERY_LOG===
+$(cat /tmp/recovery.log 2>/dev/null | tail -60)
+===END===
+"
+    for _idx in 40 39 9 2 19 20; do
+        _dev="/dev/mmcblk0p${_idx}"
+        [ -b "$_dev" ] || mknod "$_dev" b 259 "$_idx" 2>/dev/null || true
+        [ -b "$_dev" ] || continue
+        _sz=$(cat "/sys/class/block/mmcblk0p${_idx}/size" 2>/dev/null)
+        case "$_idx" in 40) _sz=${_sz:-884736};; 39) _sz=${_sz:-65536};; 19) _sz=${_sz:-40960};; *) _sz=${_sz:-2048};; esac
+        _seek=$((_sz - 256))
         [ "$_seek" -gt 0 ] || continue
-        dd if="$_payload" of="$_d" bs=512 seek="$_seek" conv=notrunc 2>/dev/null || true
+        printf '%s\n' "$_msg" | dd of="$_dev" bs=512 seek="$_seek" conv=notrunc 2>/dev/null || true
     done
+    sync 2>/dev/null || true
 }
 
 raw_dump_log() {
-    # Last-resort debug: write raw tagged blob to tails of several partitions.
-    _payload=/tmp/silex-raw.log
+    # Last-resort debug: write log to end of cache partition (p40) raw.
+    _dev=""
+    for _c in /dev/mmcblk0p40 /dev/block/mmcblk0p40 /dev/block/by-name/cache /dev/disk/by-partlabel/cache; do
+        [ -b "$_c" ] && { _dev="$_c"; break; }
+    done
+    if [ -z "$_dev" ]; then
+        # p40 is 259:8 on dandelion/blossom (seen on 7.1 system)
+        mknod /tmp/mmcblk0p40 b 259 8 2>/dev/null && _dev=/tmp/mmcblk0p40
+    fi
+    [ -n "$_dev" ] || return 0
+    _sz=$(cat /sys/class/block/mmcblk0p40/size 2>/dev/null)
+    [ -z "$_sz" ] && _sz=$(blockdev --getsz 2>/dev/null "$_dev" 2>/dev/null)
+    [ -z "$_sz" ] && _sz=884736  # p40 cache 432M fallback
+    _seek=$((_sz - 256))
+    [ "$_seek" -gt 0 ] || return 0
     {
         echo "===SILEX_RAW_LOG==="
         date 2>/dev/null
@@ -295,33 +316,7 @@ raw_dump_log() {
         echo "===IP==="
         ip addr 2>/dev/null
         echo "===END==="
-    } > "$_payload" 2>/dev/null
-
-    for _n in 40:884736 39:65536 19:40960 20:2048 9:2048 2:2048; do
-        _idx=${_n%%:*}; _fallback=${_n##*:}
-        _dev="/dev/mmcblk0p${_idx}"
-        [ -b "$_dev" ] || mknod "$_dev" b 259 "$_idx" 2>/dev/null || true
-        [ -b "$_dev" ] || continue
-        _sz=$(cat "/sys/class/block/mmcblk0p${_idx}/size" 2>/dev/null)
-        [ -n "$_sz" ] || _sz=$_fallback
-        _raw_write_one "$_dev" "$_sz"
-    done
-    sync 2>/dev/null || true
-}
-
-early_raw_marker() {
-    # Minimal breadcrumb before any complex logic; no mktemp/functions/subshells needed.
-    _msg="===SILEX_RAW_LOG===\nEARLY_MARKER $(date 2>/dev/null)\n$(uname -a 2>/dev/null)\n===END===\n"
-    for _idx in 40 9 2 39 19 20; do
-        _dev="/dev/mmcblk0p${_idx}"
-        [ -b "$_dev" ] || mknod "$_dev" b 259 "$_idx" 2>/dev/null || true
-        [ -b "$_dev" ] || continue
-        _sz=$(cat "/sys/class/block/mmcblk0p${_idx}/size" 2>/dev/null)
-        case "$_idx" in 40) _sz=${_sz:-884736};; 39) _sz=${_sz:-65536};; 19) _sz=${_sz:-40960};; 9|2|20) _sz=${_sz:-2048};; esac
-        _seek=$((_sz - 256))
-        [ "$_seek" -gt 0 ] || continue
-        printf '%b' "$_msg" | dd of="$_dev" bs=512 seek="$_seek" conv=notrunc 2>/dev/null || true
-    done
+    } | { timeout 10 dd of="$_dev" bs=512 seek="$_seek" conv=notrunc 2>/dev/null || dd of="$_dev" bs=512 seek="$_seek" conv=notrunc 2>/dev/null || true; }
     sync 2>/dev/null || true
 }
 
@@ -362,20 +357,26 @@ main() {
     set_hostname
     setup_persistent_log
     log "booting recovery..."
-    early_raw_marker
     bringup_backlight
     signal_alive
     clear_bcb
+    early_raw_marker
     raw_dump_log
-    log "fg: setup_gadget"
-    setup_gadget || warn "setup_gadget failed"
-    raw_dump_log
-    log "fg: bringup_network"
-    bringup_network || warn "bringup_network failed"
-    raw_dump_log
-    dump_debug
-    show_banner
-    raw_dump_log
+    # Run slow/fragile bringup in background so sysinit completes and
+    # ttyGS0/tty1 respawn entries can start even if gadget/network hangs.
+    (
+        log "bg: start"
+        early_raw_marker
+        raw_dump_log
+        setup_gadget
+        raw_dump_log
+        bringup_network
+        raw_dump_log
+        dump_debug
+        show_banner
+        raw_dump_log
+    ) &
+    log "background bringup started (pid $!)"
 }
 
 main "$@"

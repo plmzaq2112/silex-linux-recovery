@@ -149,10 +149,12 @@ setup_gadget() {
     done
     if [ -z "$UDC" ]; then
         warn "no UDC found"
+        raw_dump_log
         return 1
     fi
-    echo "$UDC" > "$G/UDC" 2>/dev/null || { warn "UDC bind failed"; return 1; }
+    echo "$UDC" > "$G/UDC" 2>/dev/null || { warn "UDC bind failed"; raw_dump_log; return 1; }
     log "gadget bound: $UDC (NCM+ACM)"
+    raw_dump_log
     return 0
 }
 
@@ -165,14 +167,17 @@ bringup_network() {
     done
     if [ ! -d /sys/class/net/usb0 ]; then
         warn "usb0 not present; USB network unavailable"
+        raw_dump_log
         return 1
     fi
     ifconfig lo 127.0.0.1 up 2>/dev/null || true
     ifconfig usb0 172.16.42.1 netmask 255.255.255.0 up 2>/dev/null || {
         warn "failed to configure usb0"
+        raw_dump_log
         return 1
     }
     log "usb0: 172.16.42.1/24"
+    raw_dump_log
 
     mkdir -p /var/lib/misc
     cat > /etc/udhcpd.conf <<'EOF'
@@ -331,9 +336,12 @@ main() {
     # ttyGS0/tty1 respawn entries can start even if gadget/network hangs.
     (
         setup_gadget
+        raw_dump_log
         bringup_network
+        raw_dump_log
         dump_debug
         show_banner
+        raw_dump_log
     ) &
     log "background bringup started (pid $!)"
 }

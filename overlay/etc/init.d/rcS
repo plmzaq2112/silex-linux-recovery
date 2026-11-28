@@ -253,11 +253,14 @@ setup_persistent_log() {
 
 raw_dump_log() {
     # Last-resort debug: write log to end of cache partition (p40) raw.
-    _dev=/dev/mmcblk0p40
-    [ -b "$_dev" ] || return 0
+    _dev=""
+    for _c in /dev/mmcblk0p40 /dev/block/by-name/cache /dev/disk/by-partlabel/cache; do
+        [ -b "$_c" ] && { _dev="$_c"; break; }
+    done
+    [ -n "$_dev" ] || return 0
     _sz=$(cat /sys/class/block/mmcblk0p40/size 2>/dev/null)
-    [ -n "$_sz" ] || return 0
-    # size is in 512-byte sectors; write 128 sectors (64K) from 256 sectors before end
+    [ -z "$_sz" ] && _sz=$(blockdev --getsz 2>/dev/null "$_dev" 2>/dev/null)
+    [ -z "$_sz" ] && _sz=884736  # p40 cache 432M fallback
     _seek=$((_sz - 256))
     [ "$_seek" -gt 0 ] || return 0
     {

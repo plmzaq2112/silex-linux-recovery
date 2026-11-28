@@ -21,6 +21,8 @@ desktop.ini
 *.keystore
 id_*
 !id_*.pub
+# AOSP public test key (not a secret) used for AVB footer compatibility
+!scripts/keys/testkey_rsa4096.pem
 
 # Backup/temp
 *.bak

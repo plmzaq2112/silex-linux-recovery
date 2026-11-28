@@ -98,15 +98,22 @@ pack_bootimg() {
     log "packing bootimg -> $out"
     python3 "$PACK_PY" "$BASE_BOOT" "$out" "$kernel" "$DIST_DIR/initramfs-recovery.cpio.gz" "$dtb" "$CMDLINE"
 
-    # Add AVB hash footer (unlocked-device friendly; algorithm NONE).
-    # TWRP reference used SHA256_RSA4096, but we don't have its private key.
+    # Add AVB hash footer matching TWRP blossom reference as closely as possible.
+    # Uses AOSP public test RSA4096 key (same key sha1 as reference TWRP image).
     if [ -f "$SCRIPT_DIR/avbtool.py" ]; then
         log "adding AVB hash footer"
-        python3 "$SCRIPT_DIR/avbtool.py" add_hash_footer \
-            --image "$out" \
-            --partition_name recovery \
-            --partition_size 67108864 \
-            --algorithm NONE
+        avb_args=(--image "$out" --partition_name recovery --partition_size 67108864 \
+            --algorithm SHA256_RSA4096 --rollback_index 1 \
+            --prop com.android.build.boot.os_version:99.87.36 \
+            --prop com.android.build.boot.security_patch:2127-12-31 \
+            --prop com.android.build.recovery.fingerprint:Redmi/twrp_blossom/blossom:99.87.36/SP2A.220405.004/1:eng/test-keys)
+        if [ -f "$SCRIPT_DIR/keys/testkey_rsa4096.pem" ]; then
+            avb_args+=(--key "$SCRIPT_DIR/keys/testkey_rsa4096.pem")
+        else
+            log "WARN: test key missing, falling back to algorithm NONE"
+            avb_args=(--image "$out" --partition_name recovery --partition_size 67108864 --algorithm NONE)
+        fi
+        python3 "$SCRIPT_DIR/avbtool.py" add_hash_footer "${avb_args[@]}"
     else
         log "WARN: avbtool.py not found; image has no AVB footer"
     fi

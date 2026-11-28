@@ -97,6 +97,20 @@ pack_bootimg() {
 
     log "packing bootimg -> $out"
     python3 "$PACK_PY" "$BASE_BOOT" "$out" "$kernel" "$DIST_DIR/initramfs-recovery.cpio.gz" "$dtb" "$CMDLINE"
+
+    # Add AVB hash footer (unlocked-device friendly; algorithm NONE).
+    # TWRP reference used SHA256_RSA4096, but we don't have its private key.
+    if [ -f "$SCRIPT_DIR/avbtool.py" ]; then
+        log "adding AVB hash footer"
+        python3 "$SCRIPT_DIR/avbtool.py" add_hash_footer \
+            --image "$out" \
+            --partition_name recovery \
+            --partition_size 67108864 \
+            --algorithm NONE
+    else
+        log "WARN: avbtool.py not found; image has no AVB footer"
+    fi
+
     sha256sum "$out" | tee "$out.sha256"
     log "output: $out ($(du -h "$out" | cut -f1))"
 }

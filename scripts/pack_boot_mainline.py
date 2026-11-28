@@ -57,8 +57,8 @@ def main():
     if hv >= 2:
         buf += dd
         buf += b"\x00" * ((page - len(buf) % page) % page)
-    if len(buf) < len(data):
-        buf += b"\x00" * (len(data) - len(buf))
+    # Do not pad to base image size; AVB footer (if any) should be added
+    # explicitly after packing (e.g. avbtool add_hash_footer).
 
     open(out, "wb").write(buf)
     print("WROTE %s: %d bytes (kernel %d, ramdisk %d, dtb %d)"

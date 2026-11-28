@@ -29,3 +29,6 @@ id_*
 *.swp
 *.swo
 *~
+
+# reference repos
+ref/

@@ -3,6 +3,8 @@
 /out/
 /build/
 /.tmp/
+/recovery.img
+/recovery.img.sha256
 
 # Logs / runtime
 /logs/

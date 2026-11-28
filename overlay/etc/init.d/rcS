@@ -201,43 +201,65 @@ EOF
 }
 
 setup_persistent_log() {
-    # Best-effort: write debug log to data partition for post-mortem.
-    mkdir -p /mnt/data 2>/dev/null || true
-    dev=""
-    for p in /dev/disk/by-partlabel/userdata /dev/block/by-name/userdata /dev/mmcblk0p41; do
-        [ -b "$p" ] && { dev="$p"; break; }
-    done
-    if [ -z "$dev" ]; then
-        warn "persistent log: userdata partition not found"
-        return 0
-    fi
+    # Best-effort: write debug log to a persistent partition for post-mortem.
     MOUNT_CMD="mount"
     command -v timeout >/dev/null 2>&1 && MOUNT_CMD="timeout 10 mount"
-    if ! $MOUNT_CMD -t ext4 -o rw,noatime "$dev" /mnt/data 2>/dev/null; then
-        $MOUNT_CMD -t f2fs -o rw,noatime "$dev" /mnt/data 2>/dev/null || {
-            warn "persistent log: failed to mount $dev"
-            return 0
-        }
-    fi
-    mkdir -p /mnt/data/.silex-recovery 2>/dev/null || true
-    PERSIST_LOG="/mnt/data/.silex-recovery/boot.log"
-    {
-        echo "==== silex recovery boot $(date 2>/dev/null || echo unknown) ===="
-        echo "version=$RECOVERY_VERSION"
-        echo "kernel=$(uname -a 2>/dev/null)"
-        echo "cmdline=$(cat /proc/cmdline 2>/dev/null)"
-    } > "$PERSIST_LOG" 2>/dev/null || { warn "persistent log: cannot write"; PERSIST_LOG=""; return 0; }
-    log "persistent log: $PERSIST_LOG on $dev"
-    dmesg > /mnt/data/.silex-recovery/dmesg-early.txt 2>/dev/null || true
+
+    try_mount() {
+        _mp="$1"; shift
+        mkdir -p "$_mp" 2>/dev/null || return 1
+        for _dev in "$@"; do
+            [ -b "$_dev" ] || continue
+            for _fs in ext4 f2fs auto; do
+                if $MOUNT_CMD -t "$_fs" -o rw,noatime "$_dev" "$_mp" 2>/dev/null; then
+                    echo "$_dev $_fs rw"
+                    return 0
+                fi
+                if $MOUNT_CMD -t "$_fs" -o ro "$_dev" "$_mp" 2>/dev/null; then
+                    echo "$_dev $_fs ro"
+                    return 0
+                fi
+            done
+        done
+        return 1
+    }
+
+    PERSIST_LOG=""
+    for spec in \
+        "/mnt/data|/dev/disk/by-partlabel/userdata /dev/block/by-name/userdata /dev/mmcblk0p41" \
+        "/mnt/cache|/dev/disk/by-partlabel/cache /dev/block/by-name/cache /dev/mmcblk0p40" \
+        "/mnt/metadata|/dev/disk/by-partlabel/metadata /dev/block/by-name/metadata /dev/mmcblk0p13"; do
+        mp="${spec%%|*}"
+        devs="${spec#*|}"
+        info=$(try_mount "$mp" $devs) || continue
+        dir="$mp/.silex-recovery"
+        mkdir -p "$dir" 2>/dev/null || continue
+        PERSIST_LOG="$dir/boot.log"
+        {
+            echo "==== silex recovery boot $(date 2>/dev/null || echo unknown) ===="
+            echo "version=$RECOVERY_VERSION"
+            echo "kernel=$(uname -a 2>/dev/null)"
+            echo "cmdline=$(cat /proc/cmdline 2>/dev/null)"
+            echo "mount=$mp info=$info"
+        } > "$PERSIST_LOG" 2>/dev/null || { PERSIST_LOG=""; continue; }
+        log "persistent log: $PERSIST_LOG ($info)"
+        dmesg > "$dir/dmesg-early.txt" 2>/dev/null || true
+        sync 2>/dev/null || true
+        return 0
+    done
+    warn "persistent log: no writable partition found"
+    return 0
 }
 
 dump_debug() {
     [ -n "$PERSIST_LOG" ] || return 0
-    dmesg > /mnt/data/.silex-recovery/dmesg.txt 2>/dev/null || true
-    mount > /mnt/data/.silex-recovery/mounts.txt 2>/dev/null || true
-    ip addr > /mnt/data/.silex-recovery/ip-addr.txt 2>/dev/null || true
-    lsmod > /mnt/data/.silex-recovery/lsmod.txt 2>/dev/null || true
-    ps w > /mnt/data/.silex-recovery/ps.txt 2>/dev/null || true
+    _dir=$(dirname "$PERSIST_LOG")
+    dmesg > "$_dir/dmesg.txt" 2>/dev/null || true
+    mount > "$_dir/mounts.txt" 2>/dev/null || true
+    ip addr > "$_dir/ip-addr.txt" 2>/dev/null || true
+    lsmod > "$_dir/lsmod.txt" 2>/dev/null || true
+    ps w > "$_dir/ps.txt" 2>/dev/null || true
+    cp /tmp/recovery.log "$_dir/recovery.log" 2>/dev/null || true
     sync 2>/dev/null || true
 }
 

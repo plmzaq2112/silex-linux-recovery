@@ -264,21 +264,9 @@ setup_persistent_log() {
 }
 
 raw_dump_log() {
-    # Last-resort debug: write log to end of cache partition (p40) raw.
-    _dev=""
-    for _c in /dev/mmcblk0p40 /dev/block/mmcblk0p40 /dev/block/by-name/cache /dev/disk/by-partlabel/cache; do
-        [ -b "$_c" ] && { _dev="$_c"; break; }
-    done
-    if [ -z "$_dev" ]; then
-        # p40 is 259:8 on dandelion/blossom (seen on 7.1 system)
-        mknod /tmp/mmcblk0p40 b 259 8 2>/dev/null && _dev=/tmp/mmcblk0p40
-    fi
-    [ -n "$_dev" ] || return 0
-    _sz=$(cat /sys/class/block/mmcblk0p40/size 2>/dev/null)
-    [ -z "$_sz" ] && _sz=$(blockdev --getsz 2>/dev/null "$_dev" 2>/dev/null)
-    [ -z "$_sz" ] && _sz=884736  # p40 cache 432M fallback
-    _seek=$((_sz - 256))
-    [ "$_seek" -gt 0 ] || return 0
+    # Last-resort debug: write raw tagged blob to tails of several partitions.
+    # Readable from main system via dd; multiple targets/offsets for redundancy.
+    _payload=$(mktemp /tmp/silex-log.XXXXXX 2>/dev/null || echo /tmp/silex-log.$$)
     {
         echo "===SILEX_RAW_LOG==="
         date 2>/dev/null
@@ -295,7 +283,35 @@ raw_dump_log() {
         echo "===IP==="
         ip addr 2>/dev/null
         echo "===END==="
-    } | { timeout 10 dd of="$_dev" bs=512 seek="$_seek" conv=notrunc 2>/dev/null || dd of="$_dev" bs=512 seek="$_seek" conv=notrunc 2>/dev/null || true; }
+    } > "$_payload" 2>/dev/null
+
+    _write_raw() {
+        _d="$1"; _sz="$2"
+        [ -b "$_d" ] || return 0
+        [ -n "$_sz" ] || _sz=$(cat "/sys/class/block/${_d##*/}/size" 2>/dev/null)
+        [ -n "$_sz" ] || _sz=$(blockdev --getsz "$_d" 2>/dev/null)
+        [ -n "$_sz" ] || return 0
+        for _off in 256 1280 4096; do
+            _seek=$((_sz - _off))
+            [ "$_seek" -gt 0 ] || continue
+            timeout 10 dd if="$_payload" of="$_d" bs=512 seek="$_seek" conv=notrunc 2>/dev/null || true
+        done
+    }
+
+    # Ensure common block nodes exist (devtmpfs may miss by-name on 4.19)
+    for _n in 40:cache:884736 39:metadata:65536 19:expdb:40960 20:frp:2048 9:misc:2048 2:para:2048; do
+        _idx=${_n%%:*}; _rest=${_n#*:}; _name=${_rest%%:*}; _fallback=${_rest##*:}
+        _dev="/dev/mmcblk0p${_idx}"
+        [ -b "$_dev" ] || mknod "$_dev" b 259 "$_idx" 2>/dev/null || true
+        [ -b "$_dev" ] || continue
+        _sz=$(cat "/sys/class/block/mmcblk0p${_idx}/size" 2>/dev/null)
+        [ -n "$_sz" ] || _sz=$_fallback
+        _write_raw "$_dev" "$_sz"
+    done
+    for _p in /dev/block/by-name/cache /dev/block/by-name/metadata /dev/block/by-name/expdb /dev/block/by-name/frp /dev/block/by-name/misc /dev/block/by-name/para; do
+        [ -b "$_p" ] && _write_raw "$_p" ""
+    done
+    rm -f "$_payload" 2>/dev/null || true
     sync 2>/dev/null || true
 }
 
@@ -339,20 +355,15 @@ main() {
     signal_alive
     clear_bcb
     raw_dump_log
-    # Run slow/fragile bringup in background so sysinit completes and
-    # ttyGS0/tty1 respawn entries can start even if gadget/network hangs.
-    (
-        log "bg: start"
-        raw_dump_log
-        setup_gadget
-        raw_dump_log
-        bringup_network
-        raw_dump_log
-        dump_debug
-        show_banner
-        raw_dump_log
-    ) &
-    log "background bringup started (pid $!)"
+    log "fg: setup_gadget"
+    setup_gadget || warn "setup_gadget failed"
+    raw_dump_log
+    log "fg: bringup_network"
+    bringup_network || warn "bringup_network failed"
+    raw_dump_log
+    dump_debug
+    show_banner
+    raw_dump_log
 }
 
 main "$@"

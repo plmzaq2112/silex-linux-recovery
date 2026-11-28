@@ -251,7 +251,37 @@ setup_persistent_log() {
     return 0
 }
 
+raw_dump_log() {
+    # Last-resort debug: write log to end of cache partition (p40) raw.
+    _dev=/dev/mmcblk0p40
+    [ -b "$_dev" ] || return 0
+    _sz=$(cat /sys/class/block/mmcblk0p40/size 2>/dev/null)
+    [ -n "$_sz" ] || return 0
+    # size is in 512-byte sectors; write 128 sectors (64K) from 256 sectors before end
+    _seek=$((_sz - 256))
+    [ "$_seek" -gt 0 ] || return 0
+    {
+        echo "===SILEX_RAW_LOG==="
+        date 2>/dev/null
+        uname -a 2>/dev/null
+        cat /proc/cmdline 2>/dev/null
+        echo "===RECOVERY_LOG==="
+        cat /tmp/recovery.log 2>/dev/null
+        echo "===DMESG==="
+        dmesg 2>/dev/null | tail -200
+        echo "===PS==="
+        ps w 2>/dev/null
+        echo "===MOUNTS==="
+        mount 2>/dev/null
+        echo "===IP==="
+        ip addr 2>/dev/null
+        echo "===END==="
+    } | dd of="$_dev" bs=512 seek="$_seek" conv=notrunc 2>/dev/null || true
+    sync 2>/dev/null || true
+}
+
 dump_debug() {
+    raw_dump_log
     [ -n "$PERSIST_LOG" ] || return 0
     _dir=$(dirname "$PERSIST_LOG")
     dmesg > "$_dir/dmesg.txt" 2>/dev/null || true
@@ -289,6 +319,7 @@ main() {
     bringup_backlight
     signal_alive
     clear_bcb
+    raw_dump_log
     # Run slow/fragile bringup in background so sysinit completes and
     # ttyGS0/tty1 respawn entries can start even if gadget/network hangs.
     (

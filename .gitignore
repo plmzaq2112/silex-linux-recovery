@@ -1,0 +1,27 @@
+# Build outputs
+/dist/
+/out/
+/build/
+/.tmp/
+
+# Logs / runtime
+/logs/
+*.log
+
+# OS/editor noise
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local secrets / keys
+*.key
+*.pem
+*.keystore
+id_*
+!id_*.pub
+
+# Backup/temp
+*.bak
+*.swp
+*.swo
+*~

@@ -1,0 +1,6 @@
+#!/bin/sh
+# never write to the ACM tty before the host has sent something
+while [ ! -c /dev/ttyGS0 ]; do sleep 1; done
+exec 3<>/dev/ttyGS0
+dd if=/dev/ttyGS0 bs=1 count=1 of=/dev/null 2>/dev/null
+exec /bin/sh -i <&3 >&3 2>&3

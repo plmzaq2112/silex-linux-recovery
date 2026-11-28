@@ -89,7 +89,7 @@ assemble_initramfs() {
 pack_bootimg() {
     local kernel dtb out
     kernel="$BUILD_DIR/arch/arm64/boot/Image.gz"
-    dtb="$BUILD_DIR/arch/arm64/boot/dts/$DTB_NAME"
+    dtb="${DTB_FILE:-$BUILD_DIR/arch/arm64/boot/dts/$DTB_NAME}"
     out="$DIST_DIR/recovery.img"
 
     [ -f "$kernel" ] || die "kernel not found: $kernel"

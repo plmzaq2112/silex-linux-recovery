@@ -1,5 +1,6 @@
 #!/bin/sh
-# Keep it simple: once ttyGS0 exists, give an interactive shell.
-while [ ! -c /dev/ttyGS0 ]; do sleep 1; done
-sleep 1
-exec /bin/sh -i </dev/ttyGS0 >/dev/ttyGS0 2>&1
+# Minimal serial shell for recovery debug.
+while [ ! -c /dev/ttyGS0 ]; do
+  sleep 1
+done
+exec /sbin/getty -n -l /bin/sh -L 115200 ttyGS0 vt100

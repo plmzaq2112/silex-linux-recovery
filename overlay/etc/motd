@@ -1,0 +1,4 @@
+Silex Recovery (dandelion / MT6762G)
+Default login: root / recovery
+Helpers: recovery-power {reboot|reboot-recovery|reboot-fastboot|poweroff}
+Logs: /tmp/recovery.log, dmesg, /sys/fs/pstore

@@ -1,0 +1,231 @@
+#!/bin/sh
+# Silex Linux Recovery - P0 init (busybox /etc/init.d/rcS)
+# Runs under busybox init via /etc/inittab.
+
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+RECOVERY_VERSION="0.1.0-dev"
+LOG=/tmp/recovery.log
+
+log() {
+    msg="[recovery] $*"
+    echo "$msg" >> "$LOG" 2>/dev/null
+    echo "$msg" > /dev/kmsg 2>/dev/null
+    echo "$msg" > /dev/tty0 2>/dev/null
+}
+
+warn() { log "WARN: $*"; }
+err()  { log "ERROR: $*"; }
+
+mount_pseudofs() {
+    mkdir -p /proc /sys /dev /dev/pts /dev/shm /run /tmp
+    mount -t proc proc /proc 2>/dev/null || true
+    mount -t sysfs sysfs /sys 2>/dev/null || true
+    mount -t devtmpfs devtmpfs /dev 2>/dev/null || mount -t tmpfs tmpfs /dev 2>/dev/null
+    mount -t devpts devpts /dev/pts 2>/dev/null || true
+    mount -t tmpfs tmpfs /dev/shm 2>/dev/null || true
+    mount -t tmpfs tmpfs /run 2>/dev/null || true
+    mount -t tmpfs tmpfs /tmp 2>/dev/null || true
+    mount -t configfs none /sys/kernel/config 2>/dev/null || true
+    mount -t pstore pstore /sys/fs/pstore 2>/dev/null || true
+}
+
+set_hostname() {
+    if [ -f /etc/hostname ]; then
+        hostname -F /etc/hostname 2>/dev/null || hostname silex-recovery 2>/dev/null
+    else
+        hostname silex-recovery 2>/dev/null
+    fi
+}
+
+bringup_backlight() {
+    # Prevent "fake black screen" - best effort.
+    for bl in /sys/class/backlight/*; do
+        [ -d "$bl" ] || continue
+        max=$(cat "$bl/max_brightness" 2>/dev/null || echo 0)
+        [ "$max" -gt 0 ] 2>/dev/null || continue
+        # Use ~60% or at least 1
+        val=$((max * 60 / 100))
+        [ "$val" -lt 1 ] && val=1
+        echo "$val" > "$bl/brightness" 2>/dev/null && log "backlight: $bl=$val/$max"
+    done
+}
+
+signal_alive() {
+    # LED/vibrator as "kernel alive" signal - best effort, non-fatal.
+    for led in /sys/class/leds/*/brightness; do
+        [ -w "$led" ] || continue
+        case "$led" in *vibrator*) continue ;; esac
+        echo 255 > "$led" 2>/dev/null || true
+    done
+    if [ -w /sys/class/leds/vibrator/duration ] && [ -w /sys/class/leds/vibrator/activate ]; then
+        echo 120 > /sys/class/leds/vibrator/duration 2>/dev/null || true
+        echo 1 > /sys/class/leds/vibrator/activate 2>/dev/null || true
+    fi
+}
+
+clear_bcb() {
+    # Clear Android BCB "boot-recovery" to avoid reboot loop. Best effort.
+    misc=""
+    for p in /dev/disk/by-partlabel/misc /dev/block/by-name/misc /dev/mmcblk0p?*; do
+        [ -b "$p" ] || continue
+        name=$(basename "$p")
+        case "$p" in
+            *by-partlabel/misc|*by-name/misc) misc="$p"; break ;;
+        esac
+        # fallback: probe partition name if available
+        if [ -f "/sys/class/block/$name/partition" ]; then
+            partlabel=$(cat "/sys/class/block/$name/uevent" 2>/dev/null | grep '^PARTNAME=' | cut -d= -f2)
+            [ "$partlabel" = "misc" ] && { misc="$p"; break; }
+        fi
+    done
+    [ -z "$misc" ] && { warn "misc partition not found; skip BCB clear"; return 0; }
+    # Only clear if it looks like boot-recovery
+    magic=$(dd if="$misc" bs=1 count=32 2>/dev/null | tr -d '\000')
+    case "$magic" in
+        boot-recovery*|bootonce-bootloader*)
+            dd if=/dev/zero of="$misc" bs=1 count=64 conv=notrunc 2>/dev/null && \
+                sync && log "BCB cleared on $misc (was: $magic)" || \
+                warn "failed to clear BCB on $misc"
+            ;;
+        *)
+            log "BCB: no recovery flag on $misc"
+            ;;
+    esac
+}
+
+setup_gadget() {
+    G=/sys/kernel/config/usb_gadget/g1
+    [ -d /sys/kernel/config/usb_gadget ] || { warn "configfs gadget not available"; return 1; }
+    # Clean stale gadget if present
+    if [ -d "$G" ]; then
+        echo "" > "$G/UDC" 2>/dev/null || true
+        rm -f "$G/configs/c.1/"* 2>/dev/null || true
+        rmdir "$G/configs/c.1/strings/0x409" "$G/configs/c.1" 2>/dev/null || true
+        rmdir "$G/functions/"* 2>/dev/null || true
+        rmdir "$G/strings/0x409" 2>/dev/null || true
+        rmdir "$G" 2>/dev/null || true
+    fi
+    mkdir -p "$G" || return 1
+    echo 0x1d6b > "$G/idVendor"
+    echo 0x0104 > "$G/idProduct"
+    echo 0x0200 > "$G/bcdUSB"
+    echo 0x0100 > "$G/bcdDevice"
+    mkdir -p "$G/strings/0x409"
+    echo "silex-recovery" > "$G/strings/0x409/serialnumber"
+    echo "Silex" > "$G/strings/0x409/manufacturer"
+    echo "Silex Recovery" > "$G/strings/0x409/product"
+    mkdir -p "$G/configs/c.1/strings/0x409"
+    echo "NCM+ACM" > "$G/configs/c.1/strings/0x409/configuration"
+    echo 250 > "$G/configs/c.1/MaxPower" 2>/dev/null || true
+
+    # NCM for network
+    if mkdir -p "$G/functions/ncm.usb0" 2>/dev/null; then
+        echo "02:1d:6b:01:04:01" > "$G/functions/ncm.usb0/dev_addr" 2>/dev/null || true
+        echo "02:1d:6b:01:04:02" > "$G/functions/ncm.usb0/host_addr" 2>/dev/null || true
+        ln -sf "$G/functions/ncm.usb0" "$G/configs/c.1/" 2>/dev/null || true
+    else
+        warn "NCM function unavailable"
+    fi
+
+    # ACM for serial console
+    if mkdir -p "$G/functions/acm.usb0" 2>/dev/null; then
+        ln -sf "$G/functions/acm.usb0" "$G/configs/c.1/" 2>/dev/null || true
+    else
+        warn "ACM function unavailable"
+    fi
+
+    # Bind UDC
+    UDC=""
+    i=0
+    while [ "$i" -lt 30 ]; do
+        UDC=$(ls /sys/class/udc 2>/dev/null | head -n 1)
+        [ -n "$UDC" ] && break
+        i=$((i + 1))
+        sleep 1
+    done
+    if [ -z "$UDC" ]; then
+        warn "no UDC found"
+        return 1
+    fi
+    echo "$UDC" > "$G/UDC" 2>/dev/null || { warn "UDC bind failed"; return 1; }
+    log "gadget bound: $UDC (NCM+ACM)"
+    return 0
+}
+
+bringup_network() {
+    # Wait for usb0 from NCM
+    i=0
+    while [ ! -d /sys/class/net/usb0 ] && [ "$i" -lt 30 ]; do
+        i=$((i + 1))
+        sleep 1
+    done
+    if [ ! -d /sys/class/net/usb0 ]; then
+        warn "usb0 not present; USB network unavailable"
+        return 1
+    fi
+    ifconfig lo 127.0.0.1 up 2>/dev/null || true
+    ifconfig usb0 172.16.42.1 netmask 255.255.255.0 up 2>/dev/null || {
+        warn "failed to configure usb0"
+        return 1
+    }
+    log "usb0: 172.16.42.1/24"
+
+    mkdir -p /var/lib/misc
+    cat > /etc/udhcpd.conf <<'EOF'
+start 172.16.42.2
+end 172.16.42.20
+interface usb0
+opt subnet 255.255.255.0
+opt router 172.16.42.1
+opt dns 172.16.42.1
+opt lease 86400
+EOF
+    : > /var/lib/misc/udhcpd.leases
+    if command -v udhcpd >/dev/null 2>&1; then
+        udhcpd -S /var/lib/misc/udhcpd.leases /etc/udhcpd.conf 2>/dev/null && log "udhcpd started" || warn "udhcpd failed"
+    fi
+
+    # SSH preferred, telnetd fallback
+    if command -v dropbear >/dev/null 2>&1; then
+        mkdir -p /etc/dropbear
+        dropbear -R -p 172.16.42.1:22 2>/dev/null && log "dropbear SSH on 172.16.42.1:22" || warn "dropbear failed"
+    elif command -v telnetd >/dev/null 2>&1; then
+        telnetd -l /bin/sh -p 23 2>/dev/null && log "telnetd fallback on :23" || warn "telnetd failed"
+    else
+        warn "no SSH/telnet server available"
+    fi
+}
+
+show_banner() {
+    (
+        echo
+        echo "=============================================="
+        echo "  Silex Recovery $RECOVERY_VERSION (dandelion)"
+        echo "=============================================="
+        echo "kernel: $(uname -r 2>/dev/null)"
+        echo "usb:    172.16.42.1 (NCM+ACM)"
+        echo "serial: ttyGS0 (host handshake)"
+        echo "log:    $LOG"
+        echo "=============================================="
+        echo
+    ) > /dev/tty0 2>/dev/null
+    log "Silex Recovery $RECOVERY_VERSION ready"
+}
+
+main() {
+    mount_pseudofs
+    : > "$LOG"
+    set_hostname
+    log "booting recovery..."
+    bringup_backlight
+    signal_alive
+    clear_bcb
+    setup_gadget
+    bringup_network
+    show_banner
+}
+
+main "$@"
+exit 0

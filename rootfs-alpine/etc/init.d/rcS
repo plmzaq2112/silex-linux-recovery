@@ -1,0 +1,21 @@
+#!/bin/sh
+hostname -F /etc/hostname 2>/dev/null
+mount -t proc proc /proc 2>/dev/null
+mount -t sysfs sysfs /sys 2>/dev/null
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+ifconfig lo 127.0.0.1 up 2>/dev/null
+
+# USB network comes from the initramfs gadget (usb0 already exists)
+i=0
+while [ ! -d /sys/class/net/usb0 ] && [ "$i" -lt 20 ]; do
+	i=$((i + 1))
+	sleep 1
+done
+if [ -d /sys/class/net/usb0 ]; then
+	ifconfig usb0 192.168.42.1 netmask 255.255.255.0 up
+	mkdir -p /var/lib/misc
+	touch /var/lib/misc/udhcpd.leases
+	udhcpd -S /var/lib/misc/udhcpd.leases /etc/udhcpd.conf
+	telnetd -l /bin/sh -p 23
+fi
+exit 0

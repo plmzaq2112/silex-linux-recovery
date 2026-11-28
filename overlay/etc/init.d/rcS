@@ -7,10 +7,12 @@ export PATH
 
 RECOVERY_VERSION="0.1.0-dev"
 LOG=/tmp/recovery.log
+PERSIST_LOG=""
 
 log() {
     msg="[recovery] $*"
     echo "$msg" >> "$LOG" 2>/dev/null
+    [ -n "$PERSIST_LOG" ] && echo "$(date '+%H:%M:%S' 2>/dev/null || echo ?) $msg" >> "$PERSIST_LOG" 2>/dev/null
     echo "$msg" > /dev/kmsg 2>/dev/null
     echo "$msg" > /dev/tty0 2>/dev/null
 }
@@ -198,6 +200,45 @@ EOF
     fi
 }
 
+setup_persistent_log() {
+    # Best-effort: write debug log to data partition for post-mortem.
+    mkdir -p /mnt/data 2>/dev/null || true
+    dev=""
+    for p in /dev/disk/by-partlabel/userdata /dev/block/by-name/userdata /dev/mmcblk0p41; do
+        [ -b "$p" ] && { dev="$p"; break; }
+    done
+    if [ -z "$dev" ]; then
+        warn "persistent log: userdata partition not found"
+        return 0
+    fi
+    if ! mount -t ext4 -o rw,noatime "$dev" /mnt/data 2>/dev/null; then
+        mount -t f2fs -o rw,noatime "$dev" /mnt/data 2>/dev/null || {
+            warn "persistent log: failed to mount $dev"
+            return 0
+        }
+    fi
+    mkdir -p /mnt/data/.silex-recovery 2>/dev/null || true
+    PERSIST_LOG="/mnt/data/.silex-recovery/boot.log"
+    {
+        echo "==== silex recovery boot $(date 2>/dev/null || echo unknown) ===="
+        echo "version=$RECOVERY_VERSION"
+        echo "kernel=$(uname -a 2>/dev/null)"
+        echo "cmdline=$(cat /proc/cmdline 2>/dev/null)"
+    } > "$PERSIST_LOG" 2>/dev/null || { warn "persistent log: cannot write"; PERSIST_LOG=""; return 0; }
+    log "persistent log: $PERSIST_LOG on $dev"
+    dmesg > /mnt/data/.silex-recovery/dmesg-early.txt 2>/dev/null || true
+}
+
+dump_debug() {
+    [ -n "$PERSIST_LOG" ] || return 0
+    dmesg > /mnt/data/.silex-recovery/dmesg.txt 2>/dev/null || true
+    mount > /mnt/data/.silex-recovery/mounts.txt 2>/dev/null || true
+    ip addr > /mnt/data/.silex-recovery/ip-addr.txt 2>/dev/null || true
+    lsmod > /mnt/data/.silex-recovery/lsmod.txt 2>/dev/null || true
+    ps w > /mnt/data/.silex-recovery/ps.txt 2>/dev/null || true
+    sync 2>/dev/null || true
+}
+
 show_banner() {
     (
         echo
@@ -208,6 +249,7 @@ show_banner() {
         echo "usb:    172.16.42.1 (NCM+ACM)"
         echo "serial: ttyGS0 (host handshake)"
         echo "log:    $LOG"
+        [ -n "$PERSIST_LOG" ] && echo "persist: $PERSIST_LOG"
         echo "=============================================="
         echo
     ) > /dev/tty0 2>/dev/null
@@ -218,12 +260,14 @@ main() {
     mount_pseudofs
     : > "$LOG"
     set_hostname
+    setup_persistent_log
     log "booting recovery..."
     bringup_backlight
     signal_alive
     clear_bcb
     setup_gadget
     bringup_network
+    dump_debug
     show_banner
 }
 

@@ -1,0 +1,80 @@
+#!/bin/sh
+# Safe power/reboot helper for Silex Recovery
+# Usage: recovery-power {reboot|reboot-recovery|reboot-fastboot|poweroff}
+
+set -eu
+
+action="${1:-}"
+LOG=/tmp/recovery.log
+log() { echo "[recovery-power] $*" | tee -a "$LOG" > /dev/kmsg 2>/dev/null || echo "[recovery-power] $*"; }
+
+sync_all() {
+    log "sync"
+    sync || true
+    sleep 1
+}
+
+umount_all() {
+    log "umount filesystems (best effort)"
+    for m in /mnt/system /mnt/data /mnt/cache /mnt/super /mnt/vendor /mnt/persist; do
+        umount "$m" 2>/dev/null || true
+    done
+    # Unmount anything under /mnt
+    awk '{print $2}' /proc/mounts 2>/dev/null | grep '^/mnt/' | sort -r | while read -r m; do
+        umount "$m" 2>/dev/null || true
+    done
+}
+
+write_bcb() {
+    cmd="$1"
+    misc=""
+    for p in /dev/disk/by-partlabel/misc /dev/block/by-name/misc; do
+        [ -b "$p" ] && { misc="$p"; break; }
+    done
+    if [ -z "$misc" ]; then
+        for b in /dev/mmcblk0p*; do
+            [ -b "$b" ] || continue
+            n=$(basename "$b")
+            pn=$(cat "/sys/class/block/$n/uevent" 2>/dev/null | grep '^PARTNAME=' | cut -d= -f2)
+            [ "$pn" = "misc" ] && { misc="$b"; break; }
+        done
+    fi
+    [ -z "$misc" ] && { log "misc partition not found; cannot write BCB"; return 1; }
+    # BCB: command field is first 32 bytes; we write simple bootonce command.
+    printf '%s\0' "$cmd" | dd of="$misc" bs=1 count=64 conv=notrunc 2>/dev/null || return 1
+    sync
+    log "BCB command '$cmd' written to $misc"
+}
+
+case "$action" in
+    reboot|system)
+        sync_all; umount_all
+        log "rebooting to system"
+        reboot -f 2>/dev/null || reboot
+        ;;
+    reboot-recovery|recovery)
+        sync_all; umount_all
+        write_bcb "boot-recovery" || log "BCB write failed; rebooting anyway"
+        log "rebooting to recovery"
+        reboot -f 2>/dev/null || reboot
+        ;;
+    reboot-fastboot|fastboot|bootloader)
+        sync_all; umount_all
+        # Prefer sysfs reboot-mode if present
+        if [ -w /sys/kernel/reboot_mode ]; then
+            echo bootloader > /sys/kernel/reboot_mode 2>/dev/null || true
+        fi
+        write_bcb "bootonce-bootloader" || log "BCB write failed; trying reboot anyway"
+        log "rebooting to fastboot/bootloader"
+        reboot -f 2>/dev/null || reboot
+        ;;
+    poweroff|shutdown)
+        sync_all; umount_all
+        log "poweroff"
+        poweroff -f 2>/dev/null || poweroff
+        ;;
+    *)
+        echo "Usage: recovery-power {reboot|reboot-recovery|reboot-fastboot|poweroff}" >&2
+        exit 2
+        ;;
+esac

@@ -295,7 +295,7 @@ raw_dump_log() {
         echo "===IP==="
         ip addr 2>/dev/null
         echo "===END==="
-    } | dd of="$_dev" bs=512 seek="$_seek" conv=notrunc 2>/dev/null || true
+    } | { timeout 10 dd of="$_dev" bs=512 seek="$_seek" conv=notrunc 2>/dev/null || dd of="$_dev" bs=512 seek="$_seek" conv=notrunc 2>/dev/null || true; }
     sync 2>/dev/null || true
 }
 
@@ -342,6 +342,8 @@ main() {
     # Run slow/fragile bringup in background so sysinit completes and
     # ttyGS0/tty1 respawn entries can start even if gadget/network hangs.
     (
+        log "bg: start"
+        raw_dump_log
         setup_gadget
         raw_dump_log
         bringup_network

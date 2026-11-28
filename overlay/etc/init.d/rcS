@@ -98,8 +98,10 @@ clear_bcb() {
 }
 
 setup_gadget() {
+    log "setup_gadget: start"
+    raw_dump_log
     G=/sys/kernel/config/usb_gadget/g1
-    [ -d /sys/kernel/config/usb_gadget ] || { warn "configfs gadget not available"; return 1; }
+    [ -d /sys/kernel/config/usb_gadget ] || { warn "configfs gadget not available"; raw_dump_log; return 1; }
     # Clean stale gadget if present
     if [ -d "$G" ]; then
         echo "" > "$G/UDC" 2>/dev/null || true
@@ -109,6 +111,8 @@ setup_gadget() {
         rmdir "$G/strings/0x409" 2>/dev/null || true
         rmdir "$G" 2>/dev/null || true
     fi
+    log "setup_gadget: configfs cleaned"
+    raw_dump_log
     mkdir -p "$G" || return 1
     echo 0x1d6b > "$G/idVendor"
     echo 0x0104 > "$G/idProduct"
@@ -139,11 +143,14 @@ setup_gadget() {
     fi
 
     # Bind UDC
+    log "setup_gadget: waiting for UDC"
+    raw_dump_log
     UDC=""
     i=0
     while [ "$i" -lt 30 ]; do
         UDC=$(ls /sys/class/udc 2>/dev/null | head -n 1)
         [ -n "$UDC" ] && break
+        [ $((i % 10)) -eq 0 ] && raw_dump_log
         i=$((i + 1))
         sleep 1
     done

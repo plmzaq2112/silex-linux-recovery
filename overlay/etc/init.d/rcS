@@ -211,8 +211,10 @@ setup_persistent_log() {
         warn "persistent log: userdata partition not found"
         return 0
     fi
-    if ! mount -t ext4 -o rw,noatime "$dev" /mnt/data 2>/dev/null; then
-        mount -t f2fs -o rw,noatime "$dev" /mnt/data 2>/dev/null || {
+    MOUNT_CMD="mount"
+    command -v timeout >/dev/null 2>&1 && MOUNT_CMD="timeout 10 mount"
+    if ! $MOUNT_CMD -t ext4 -o rw,noatime "$dev" /mnt/data 2>/dev/null; then
+        $MOUNT_CMD -t f2fs -o rw,noatime "$dev" /mnt/data 2>/dev/null || {
             warn "persistent log: failed to mount $dev"
             return 0
         }
@@ -265,10 +267,15 @@ main() {
     bringup_backlight
     signal_alive
     clear_bcb
-    setup_gadget
-    bringup_network
-    dump_debug
-    show_banner
+    # Run slow/fragile bringup in background so sysinit completes and
+    # ttyGS0/tty1 respawn entries can start even if gadget/network hangs.
+    (
+        setup_gadget
+        bringup_network
+        dump_debug
+        show_banner
+    ) &
+    log "background bringup started (pid $!)"
 }
 
 main "$@"

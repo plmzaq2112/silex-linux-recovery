@@ -3,7 +3,7 @@
 ::sysinit:/bin/mkdir -p /dev/pts /dev/shm
 ::sysinit:/bin/mount -t devpts devpts /dev/pts
 ::sysinit:/bin/mount -t tmpfs tmpfs /dev/shm
-ttyGS0::respawn:/usr/local/sbin/serial-shell
+# ttyGS0 serial shell started by rcS after gadget bind
 tty1::respawn:/sbin/getty 38400 tty1
 ::ctrlaltdel:/sbin/reboot
 ::shutdown:/bin/umount -a -r

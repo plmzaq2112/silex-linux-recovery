@@ -1,6 +1,13 @@
 #!/bin/sh
-# Minimal serial shell for recovery debug.
+# Robust serial shell for recovery debug.
 while [ ! -c /dev/ttyGS0 ]; do
   sleep 1
 done
+# Prefer simple cttyhack shell; fall back to getty
+if command -v cttyhack >/dev/null 2>&1; then
+  while true; do
+    setsid cttyhack /bin/sh </dev/ttyGS0 >/dev/ttyGS0 2>&1
+    sleep 1
+  done
+fi
 exec /sbin/getty -n -l /bin/sh -L 115200 ttyGS0 vt100

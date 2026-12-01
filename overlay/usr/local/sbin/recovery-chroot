@@ -1,0 +1,50 @@
+#!/bin/sh
+# One-click chroot helper for Silex Recovery
+# Usage: recovery-chroot [blockdev_or_partlabel] [mountpoint]
+
+set -eu
+
+TARGET="${1:-/dev/disk/by-partlabel/userdata}"
+MNT="${2:-/mnt/sys}"
+
+if [ ! -b "$TARGET" ] && [ -b "/dev/disk/by-partlabel/$TARGET" ]; then
+    TARGET="/dev/disk/by-partlabel/$TARGET"
+fi
+
+if [ ! -b "$TARGET" ]; then
+    echo "Usage: recovery-chroot <blockdev|partlabel> [mountpoint]" >&2
+    echo "Block device not found: $TARGET" >&2
+    exit 1
+fi
+
+mkdir -p "$MNT"
+
+cleanup() {
+    for d in "$MNT/run" "$MNT/sys" "$MNT/proc" "$MNT/dev/pts" "$MNT/dev" "$MNT"; do
+        mountpoint -q "$d" 2>/dev/null && umount "$d" 2>/dev/null || true
+    done
+}
+trap cleanup EXIT INT TERM
+
+if ! mountpoint -q "$MNT" 2>/dev/null; then
+    mount "$TARGET" "$MNT"
+fi
+
+for d in dev dev/pts proc sys run; do
+    mkdir -p "$MNT/$d"
+done
+
+mount --bind /dev "$MNT/dev"
+mount --bind /dev/pts "$MNT/dev/pts" 2>/dev/null || true
+mount -t proc proc "$MNT/proc"
+mount -t sysfs sysfs "$MNT/sys"
+mount --bind /run "$MNT/run" 2>/dev/null || true
+
+SHELL_BIN="/bin/sh"
+for s in /bin/bash /bin/ash /bin/sh; do
+    [ -x "$MNT$s" ] && { SHELL_BIN="$s"; break; }
+done
+
+echo "[recovery-chroot] entering $MNT ($TARGET) with $SHELL_BIN"
+chroot "$MNT" /usr/bin/env -i HOME=/root TERM="${TERM:-linux}" PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin "$SHELL_BIN" -l || \
+    chroot "$MNT" "$SHELL_BIN"

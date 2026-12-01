@@ -1,0 +1,33 @@
+#!/bin/sh
+# Inspect or export kernel pstore/ramoops crash logs
+# Usage: recovery-pstore [--save [out.tar.gz]]
+
+set -eu
+
+PSTORE_DIR="/sys/fs/pstore"
+
+if [ ! -d "$PSTORE_DIR" ]; then
+    echo "pstore directory not found: $PSTORE_DIR" >&2
+    exit 1
+fi
+
+files=$(ls -A "$PSTORE_DIR" 2>/dev/null || true)
+if [ -z "$files" ]; then
+    echo "[recovery-pstore] no pstore entries found"
+    exit 0
+fi
+
+if [ "${1:-}" = "--save" ]; then
+    OUT="${2:-/tmp/pstore-dump.tar.gz}"
+    tar -czf "$OUT" -C "$PSTORE_DIR" .
+    echo "[recovery-pstore] saved to $OUT"
+    ls -lh "$OUT"
+    exit 0
+fi
+
+for f in "$PSTORE_DIR"/*; do
+    [ -f "$f" ] || continue
+    echo "=== $f ($(wc -c < "$f") bytes) ==="
+    tail -n 60 "$f"
+    echo
+done

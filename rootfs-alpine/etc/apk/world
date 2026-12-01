@@ -3,4 +3,13 @@ alpine-keys
 alpine-release
 apk-tools
 busybox
+device-mapper
+e2fsprogs
+e2fsprogs-extra
+f2fs-tools
+gptfdisk
+lvm2
 musl-utils
+parted
+rsync
+zstd

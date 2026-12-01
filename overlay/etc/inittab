@@ -1,0 +1,8 @@
+# dandelion: busybox init
+::sysinit:/etc/init.d/rcS
+::sysinit:/bin/mkdir -p /dev/pts /dev/shm
+::sysinit:/bin/mount -t devpts devpts /dev/pts
+::sysinit:/bin/mount -t tmpfs tmpfs /dev/shm
+# tty1 getty disabled so silex-ui exclusively owns /dev/tty0 and /dev/fb0
+::ctrlaltdel:/sbin/reboot
+::shutdown:/bin/umount -a -r

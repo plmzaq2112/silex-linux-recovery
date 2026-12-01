@@ -1,0 +1,41 @@
+#!/bin/sh
+# Dynamic tool summary (<= 38 chars wide for mobile portrait screen)
+
+echo "=== Silex Recovery Tools ==="
+echo "[Silex]"
+for cmd in recovery-chroot recovery-pstore recovery-ums recovery-power silex-flash; do
+    command -v "$cmd" >/dev/null 2>&1 && printf " %-16s\n" "$cmd"
+done
+
+echo "[Disk & FS]"
+line=""
+for cmd in parted gdisk blkid blockdev e2fsck resize2fs mkfs.ext4 fsck.f2fs dmsetup; do
+    if command -v "$cmd" >/dev/null 2>&1; then
+        if [ -z "$line" ]; then
+            line=" $cmd"
+        elif [ $((${#line} + ${#cmd} + 3)) -le 38 ]; then
+            line="$line / $cmd"
+        else
+            echo "$line"
+            line=" $cmd"
+        fi
+    fi
+done
+[ -n "$line" ] && echo "$line"
+
+echo "[Archive & Debug]"
+line=""
+for cmd in zstd tar rsync dd dmesg; do
+    if command -v "$cmd" >/dev/null 2>&1; then
+        if [ -z "$line" ]; then
+            line=" $cmd"
+        elif [ $((${#line} + ${#cmd} + 3)) -le 38 ]; then
+            line="$line / $cmd"
+        else
+            echo "$line"
+            line=" $cmd"
+        fi
+    fi
+done
+[ -n "$line" ] && echo "$line"
+echo "============================"

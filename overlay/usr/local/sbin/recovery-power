@@ -28,18 +28,22 @@ umount_all() {
 write_bcb() {
     cmd="$1"
     misc=""
-    for p in /dev/disk/by-partlabel/misc /dev/block/by-name/misc; do
-        [ -b "$p" ] && { misc="$p"; break; }
+    for label in misc para; do
+        for p in "/dev/disk/by-partlabel/$label" "/dev/block/by-name/$label"; do
+            [ -b "$p" ] && { misc="$p"; break 2; }
+        done
     done
     if [ -z "$misc" ]; then
         for b in /dev/mmcblk0p*; do
             [ -b "$b" ] || continue
             n=$(basename "$b")
             pn=$(cat "/sys/class/block/$n/uevent" 2>/dev/null | grep '^PARTNAME=' | cut -d= -f2)
-            [ "$pn" = "misc" ] && { misc="$b"; break; }
+            case "$pn" in
+                misc|para) misc="$b"; break ;;
+            esac
         done
     fi
-    [ -z "$misc" ] && { log "misc partition not found; cannot write BCB"; return 1; }
+    [ -z "$misc" ] && { log "misc/para partition not found; cannot write BCB"; return 1; }
     # BCB: command field is first 32 bytes; we write simple bootonce command.
     printf '%s\0' "$cmd" | dd of="$misc" bs=1 count=64 conv=notrunc 2>/dev/null || return 1
     sync

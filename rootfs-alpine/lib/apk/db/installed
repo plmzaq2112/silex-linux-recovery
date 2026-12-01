@@ -1,3 +1,27 @@
+C:Q1P2R6ni0G+WAKe/797LKimvlOrNE=
+P:acl-libs
+V:2.3.2-r1
+A:aarch64
+S:15295
+I:67400
+T:Access control list utilities (libraries)
+U:https://savannah.nongnu.org/projects/acl
+L:LGPL-2.1-or-later AND GPL-2.0-or-later
+o:acl
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1735923921
+c:8bac74716d06c84627ab02d101fd9d2bafd0a34c
+D:so:libc.musl-aarch64.so.1
+p:so:libacl.so.1=1.1.2302
+F:usr
+F:usr/lib
+R:libacl.so.1
+a:0:0:777
+Z:Q1tO6n8mNmxrWYcNE/D0ES1Q4VF9Y=
+R:libacl.so.1.1.2302
+a:0:0:755
+Z:Q1O0Yxgec/ExuU7SJImhOe7lgn3hs=
+
 C:Q17hOhjufinXWHIBdAPVnASE2s2WM=
 P:alpine-baselayout
 V:3.7.2-r1
@@ -462,6 +486,365 @@ R:certs
 a:0:0:777
 Z:Q1qE3WqZ1tRpwrmptYdQcZwzvJgds=
 
+C:Q1iCLlDNTXGq8vIF5NfYihsXzLNUA=
+P:device-mapper
+V:2.03.35-r3
+A:aarch64
+S:44470
+I:133136
+T:Device mapper userspace library and tools from LVM2
+U:https://sourceware.org/lvm2/
+L:GPL-2.0-or-later AND LGPL-2.1-or-later
+o:device-mapper
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1782990833
+c:a9f462dee63c7d522585e53f5c04b71eab563ec7
+D:so:libc.musl-aarch64.so.1 so:libdevmapper.so.1.02
+p:cmd:dmsetup=2.03.35-r3 cmd:dmstats=2.03.35-r3
+F:sbin
+R:dmsetup
+a:0:0:755
+Z:Q1GdvadktM2O+MPxfd2WXZnzdXZzE=
+R:dmstats
+a:0:0:777
+Z:Q1vaDHblGhTpV+gis8kXlkAgUHCGM=
+
+C:Q16lnb5txKDKP1XIimeMgNTNpiL4k=
+P:device-mapper-event-libs
+V:2.03.35-r3
+A:aarch64
+S:11174
+I:67504
+T:Device-mapper event daemon shared library
+U:https://sourceware.org/lvm2/
+L:GPL-2.0-or-later AND LGPL-2.1-or-later
+o:device-mapper
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1782990833
+c:a9f462dee63c7d522585e53f5c04b71eab563ec7
+D:so:libc.musl-aarch64.so.1 so:libdevmapper.so.1.02
+p:so:libdevmapper-event.so.1.02=1.02
+F:usr
+F:usr/lib
+R:libdevmapper-event.so.1.02
+a:0:0:755
+Z:Q1wkEgR7UKzbPZy9/Ikq8fJ4x6FSg=
+
+C:Q13HFChtwTNPqoVHYrvYHb9l+pA+w=
+P:device-mapper-libs
+V:2.03.35-r3
+A:aarch64
+S:133587
+I:337992
+T:Device-mapper shared library
+U:https://sourceware.org/lvm2/
+L:GPL-2.0-or-later AND LGPL-2.1-or-later
+o:device-mapper
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1782990833
+c:a9f462dee63c7d522585e53f5c04b71eab563ec7
+D:so:libc.musl-aarch64.so.1
+p:so:libdevmapper.so.1.02=1.02
+F:usr
+F:usr/lib
+R:libdevmapper.so.1.02
+a:0:0:755
+Z:Q19JepWa6cFTWl957EOunNLRiuC1o=
+
+C:Q1xFnL6G5Mg5/8lajRfFAmmKgALEg=
+P:e2fsprogs
+V:1.47.4-r0
+A:aarch64
+S:184461
+I:482946
+T:Standard Ext2/3/4 filesystem utilities
+U:https://e2fsprogs.sourceforge.net/
+L:GPL-2.0-or-later AND LGPL-2.0-or-later AND BSD-3-Clause AND MIT
+o:e2fsprogs
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1773905192
+c:8683a6972cb245fbbdb535dad6435a9930bb9374
+D:so:libblkid.so.1 so:libc.musl-aarch64.so.1 so:libcom_err.so.2 so:libe2p.so.2 so:libext2fs.so.2 so:libuuid.so.1
+p:cmd:e2fsck=1.47.4-r0 cmd:fsck.ext2=1.47.4-r0 cmd:fsck.ext3=1.47.4-r0 cmd:fsck.ext4=1.47.4-r0 cmd:mke2fs=1.47.4-r0 cmd:mkfs.ext2=1.47.4-r0 cmd:mkfs.ext3=1.47.4-r0 cmd:mkfs.ext4=1.47.4-r0
+F:etc
+R:e2scrub.conf
+Z:Q1qBm/tRM4g/qxmIqtXmRSiMiqaKA=
+R:mke2fs.conf
+Z:Q1QaOwqGIM11+7X52en/ZNXvT7/VI=
+F:sbin
+R:e2fsck
+a:0:0:755
+Z:Q1Ytes+e+0bwQpbqF+BH3HEoXN6DI=
+R:fsck.ext2
+a:0:0:777
+Z:Q1bXmadt0JofL2Bp1AUy18g8gSLck=
+R:fsck.ext3
+a:0:0:777
+Z:Q1bXmadt0JofL2Bp1AUy18g8gSLck=
+R:fsck.ext4
+a:0:0:777
+Z:Q1bXmadt0JofL2Bp1AUy18g8gSLck=
+R:mke2fs
+a:0:0:755
+Z:Q1hFMEpESCEs8yrhXhyFq+cqUW4J0=
+R:mkfs.ext2
+a:0:0:777
+Z:Q1Jpz5y6JISkYohfz5ajLqSTWiBew=
+R:mkfs.ext3
+a:0:0:777
+Z:Q1Jpz5y6JISkYohfz5ajLqSTWiBew=
+R:mkfs.ext4
+a:0:0:777
+Z:Q1Jpz5y6JISkYohfz5ajLqSTWiBew=
+
+C:Q1rB+ztb1xEiiNiaiudULoTw1ObTU=
+P:e2fsprogs-extra
+V:1.47.4-r0
+A:aarch64
+S:236199
+I:1295171
+T:Ext2/3/4 filesystem extra utilities
+U:https://e2fsprogs.sourceforge.net/
+L:GPL-2.0-or-later AND LGPL-2.0-or-later AND BSD-3-Clause AND MIT
+o:e2fsprogs
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1773905192
+c:8683a6972cb245fbbdb535dad6435a9930bb9374
+D:e2fsprogs=1.47.4-r0 so:libblkid.so.1 so:libc.musl-aarch64.so.1 so:libcom_err.so.2 so:libe2p.so.2 so:libext2fs.so.2 so:libss.so.2 so:libuuid.so.1
+p:cmd:badblocks=1.47.4-r0 cmd:chattr=1.47.4-r0 cmd:debugfs=1.47.4-r0 cmd:dumpe2fs=1.47.4-r0 cmd:e2freefrag=1.47.4-r0 cmd:e2image=1.47.4-r0 cmd:e2label=1.47.4-r0 cmd:e2mmpstatus=1.47.4-r0 cmd:e2scrub=1.47.4-r0 cmd:e2scrub_all=1.47.4-r0 cmd:e2undo=1.47.4-r0 cmd:e4crypt=1.47.4-r0 cmd:e4defrag=1.47.4-r0 cmd:filefrag=1.47.4-r0 cmd:logsave=1.47.4-r0 cmd:lsattr=1.47.4-r0 cmd:mklost+found=1.47.4-r0 cmd:resize2fs=1.47.4-r0 cmd:tune2fs=1.47.4-r0
+F:bin
+R:chattr
+a:0:0:755
+Z:Q1d2x4zBNoBDnyw6zO53iMstDb6AU=
+R:lsattr
+a:0:0:755
+Z:Q1Ic9oIjG7jzdnZkk9A2IaN5ETBXw=
+F:usr
+F:usr/lib
+R:e2initrd_helper
+a:0:0:755
+Z:Q1/0pjdm2Ca3Od57faA588+3hiiq4=
+F:usr/sbin
+R:badblocks
+a:0:0:755
+Z:Q14pykHhj2FkNNxQjxTgDRliNs4Fo=
+R:debugfs
+a:0:0:755
+Z:Q1PFdhIlhNAMebytqvWX4hEPDOTLA=
+R:dumpe2fs
+a:0:0:755
+Z:Q1Xtzt72dfVPUQSn8fDHZP6ae21MY=
+R:e2freefrag
+a:0:0:755
+Z:Q1yUbYu4BlhIEhja1woXQVHFIz4/I=
+R:e2image
+a:0:0:755
+Z:Q1TCTxZidYm/wfT/JVPeEWXwzFJ6g=
+R:e2label
+a:0:0:777
+Z:Q1nJixPYLRtLPmRbcL+mWX0JdYJLs=
+R:e2mmpstatus
+a:0:0:777
+Z:Q1HCcWGRVgxvb2AtsAJZA59xpSY3k=
+R:e2scrub
+a:0:0:755
+Z:Q1HnbqPDCbBK+/9IlAjaPuPqnI+yQ=
+R:e2scrub_all
+a:0:0:755
+Z:Q1B7/h5hTHkHTMDMOqLxrAaN3vj/Q=
+R:e2undo
+a:0:0:755
+Z:Q1WjptiOjjDV8pKGE2ruhBagFy6ss=
+R:e4crypt
+a:0:0:755
+Z:Q1nAvrpG5Q6Znrl4cq9VQeka6H7LQ=
+R:e4defrag
+a:0:0:755
+Z:Q1kSWB52XDDk4HTbWAi2Bnu4IPJiU=
+R:filefrag
+a:0:0:755
+Z:Q1uP7VjkrBSt7/jQ0U2Mxc/5Yi2gk=
+R:logsave
+a:0:0:755
+Z:Q1axoxqqj8be3TT6vw/gE06yVFwIs=
+R:mklost+found
+a:0:0:755
+Z:Q17OPz64spP9WPfrxn/uzrsHuiGLA=
+R:resize2fs
+a:0:0:755
+Z:Q1Tvmjp2tP8JVesWITRWebMlkUDXY=
+R:tune2fs
+a:0:0:755
+Z:Q1W+It86iwdOakZamuIh+NPBkIg/Q=
+
+C:Q13aRbORYNvPbK6EdK9/4WZ7H53T4=
+P:e2fsprogs-libs
+V:1.47.4-r0
+A:aarch64
+S:216701
+I:599168
+T:Standard Ext2/3/4 filesystem utilities (libraries)
+U:https://e2fsprogs.sourceforge.net/
+L:GPL-2.0-or-later AND LGPL-2.0-or-later AND BSD-3-Clause AND MIT
+o:e2fsprogs
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1773905192
+c:8683a6972cb245fbbdb535dad6435a9930bb9374
+D:so:libc.musl-aarch64.so.1 so:libcom_err.so.2
+p:so:libe2p.so.2=2.3 so:libext2fs.so.2=2.4 so:libss.so.2=2.0
+F:usr
+F:usr/lib
+R:libe2p.so.2
+a:0:0:777
+Z:Q1PTqgfVr+JorPtAKxQ1qBg8QLaoE=
+R:libe2p.so.2.3
+a:0:0:755
+Z:Q14Q8yL7MFpFRnARESj9/voW9cMp0=
+R:libext2fs.so.2
+a:0:0:777
+Z:Q1m6gKXfJujY/NxFo5X2NsLVIojjM=
+R:libext2fs.so.2.4
+a:0:0:755
+Z:Q11LFOTqWU/xUTVLESSm8socMI8xo=
+R:libss.so.2
+a:0:0:777
+Z:Q1TPlQUDrdVVPASfNAVlSlEoRDNeE=
+R:libss.so.2.0
+a:0:0:755
+Z:Q1aGOAljVVFzdbqyaiqeNItdR13VM=
+
+C:Q1N8RIjHnLmDqjfKd6LJ/W/iy1/KM=
+P:f2fs-tools
+V:1.16.0-r4
+A:aarch64
+S:141156
+I:536872
+T:Tools for the Flash-Friendly File System (F2FS)
+U:http://git.kernel.org/cgit/linux/kernel/git/jaegeuk/f2fs-tools.git
+L:GPL-2.0-or-later OR LGPL-2.1-or-later
+o:f2fs-tools
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1759248723
+c:10eb4f0168edfceeafef1f374b87502b31ca8f67
+D:so:libblkid.so.1 so:libc.musl-aarch64.so.1 so:libf2fs.so.10 so:libuuid.so.1
+p:cmd:defrag.f2fs=1.16.0-r4 cmd:dump.f2fs=1.16.0-r4 cmd:f2fs_io=1.16.0-r4 cmd:f2fscrypt=1.16.0-r4 cmd:f2fslabel=1.16.0-r4 cmd:fibmap.f2fs=1.16.0-r4 cmd:fsck.f2fs=1.16.0-r4 cmd:mkfs.f2fs=1.16.0-r4 cmd:parse.f2fs=1.16.0-r4 cmd:resize.f2fs=1.16.0-r4 cmd:sload.f2fs=1.16.0-r4
+F:usr
+F:usr/sbin
+R:defrag.f2fs
+a:0:0:777
+Z:Q16kHCJqmiDvCcSFeZ6ZIqMwJUaYs=
+R:dump.f2fs
+a:0:0:777
+Z:Q16kHCJqmiDvCcSFeZ6ZIqMwJUaYs=
+R:f2fs_io
+a:0:0:755
+Z:Q1U5+0CnC8J1+8M5wglNd4Y5oO4hA=
+R:f2fscrypt
+a:0:0:755
+Z:Q1/t31ALF+VxSuuHLb7eJT/H7iwmI=
+R:f2fslabel
+a:0:0:777
+Z:Q16kHCJqmiDvCcSFeZ6ZIqMwJUaYs=
+R:fibmap.f2fs
+a:0:0:755
+Z:Q1pCvkD34Etxf8pq1fUvfcf0MYJTc=
+R:fsck.f2fs
+a:0:0:755
+Z:Q126UjKeAq+AflWwxfqIVCaIqD2sk=
+R:mkfs.f2fs
+a:0:0:755
+Z:Q1wtEoMXjAhjW8tfpvOvmgoAftJwo=
+R:parse.f2fs
+a:0:0:755
+Z:Q1GPtWd//S9kwjPEkrbG9fMjE92cI=
+R:resize.f2fs
+a:0:0:777
+Z:Q16kHCJqmiDvCcSFeZ6ZIqMwJUaYs=
+R:sload.f2fs
+a:0:0:777
+Z:Q16kHCJqmiDvCcSFeZ6ZIqMwJUaYs=
+
+C:Q1x8970xfn6OWyldJHylsRGIgUATA=
+P:f2fs-tools-libs
+V:1.16.0-r4
+A:aarch64
+S:61553
+I:200928
+T:Tools for the Flash-Friendly File System (F2FS) (libraries)
+U:http://git.kernel.org/cgit/linux/kernel/git/jaegeuk/f2fs-tools.git
+L:GPL-2.0-or-later OR LGPL-2.1-or-later
+o:f2fs-tools
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1759248723
+c:10eb4f0168edfceeafef1f374b87502b31ca8f67
+D:so:libblkid.so.1 so:libc.musl-aarch64.so.1 so:libuuid.so.1
+p:so:libf2fs.so.10=10.0.0 so:libf2fs_format.so.9=9.0.0
+F:usr
+F:usr/lib
+R:libf2fs.so.10
+a:0:0:777
+Z:Q1WB+OJTw6aPOBljywJ7lxpuxCN1g=
+R:libf2fs.so.10.0.0
+a:0:0:755
+Z:Q18dOwRPiiP8yB23E1GrCVAHEgETM=
+R:libf2fs_format.so.9
+a:0:0:777
+Z:Q1GqSU+jT6FGdMzTvhVzyWJkeUuwQ=
+R:libf2fs_format.so.9.0.0
+a:0:0:755
+Z:Q1PQzGCE6tlnjJNQNGy7QU96W+MB8=
+
+C:Q1+NkPX9DqjtTqBn8lSLLXLIkP+C0=
+P:gptfdisk
+V:1.0.10-r1
+A:aarch64
+S:244383
+I:661712
+T:Text-mode partitioning tool that works on Globally Unique Identifier (GUID) Partition Table (GPT) disks
+U:https://www.rodsbooks.com/gdisk
+L:GPL-2.0-or-later
+o:gptfdisk
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1713485141
+c:8abdd4e0df7233a8ce5956cac6b5e8bd55ae52c6
+D:so:libc.musl-aarch64.so.1 so:libgcc_s.so.1 so:libncursesw.so.6 so:libstdc++.so.6 so:libuuid.so.1
+p:cmd:cgdisk=1.0.10-r1 cmd:fixparts=1.0.10-r1 cmd:gdisk=1.0.10-r1
+F:usr
+F:usr/bin
+R:cgdisk
+a:0:0:755
+Z:Q12tUSVPAY/FbmOX6D1NhHxqZJo3k=
+R:fixparts
+a:0:0:755
+Z:Q1MGXUzoqm72g9BmcwUOIDPeRPsjE=
+R:gdisk
+a:0:0:755
+Z:Q1x/8wxc9IZpgWHZyWYrNI3qAkV3Q=
+
+C:Q1W9AyfwdmonSgbdSp97Cuh/ohGPc=
+P:libaio
+V:0.3.113-r2
+A:aarch64
+S:4670
+I:67328
+T:Asynchronous input/output library
+U:https://pagure.io/libaio
+L:LGPL-2.1-or-later
+o:libaio
+m:Leonardo Arena <rnalrd@alpinelinux.org>
+t:1717495817
+c:4efcc59469af67dcd537e43b9a410a019803d643
+D:so:libc.musl-aarch64.so.1
+p:so:libaio.so.1=1.0.2
+F:usr
+F:usr/lib
+R:libaio.so.1
+a:0:0:777
+Z:Q1Y66pMjDKdS8OpDo0OjWEe7a99W8=
+R:libaio.so.1.0.2
+a:0:0:755
+Z:Q16zGlcbVt1FO5h5uY+KRTf7R+KO8=
+
 C:Q1do7L5mh4eEL1e5YTqH08eU4pxJs=
 P:libapk
 V:3.0.9-r0
@@ -483,6 +866,54 @@ F:usr/lib
 R:libapk.so.3.0.0
 a:0:0:755
 Z:Q1dswpu3ePK8Qp8D4i9mkffc7/GNE=
+
+C:Q1v0pQIphzK5s0T7f5OR4sJDLwgzI=
+P:libblkid
+V:2.42.3-r1
+A:aarch64
+S:97097
+I:265064
+T:Block device identification library from util-linux
+U:https://git.kernel.org/cgit/utils/util-linux/util-linux.git
+L:LGPL-2.1-or-later
+o:util-linux
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1788613309
+c:d98c55af59055e6ca60fbe36e171546918709965
+D:so:libc.musl-aarch64.so.1 so:libeconf.so.0
+p:so:libblkid.so.1=1.1.0
+F:usr
+F:usr/lib
+R:libblkid.so.1
+a:0:0:777
+Z:Q11IIbgA8xDH8nd2EPuh0U9dWaYQA=
+R:libblkid.so.1.1.0
+a:0:0:755
+Z:Q1ROtA230yUCkS3WTagdkIBhk8ct4=
+
+C:Q1SFJf5C4Zg5AwT77WolxGkRLj06M=
+P:libcom_err
+V:1.47.4-r0
+A:aarch64
+S:6577
+I:67320
+T:Common error description library
+U:https://e2fsprogs.sourceforge.net/
+L:GPL-2.0-or-later AND LGPL-2.0-or-later AND BSD-3-Clause AND MIT
+o:e2fsprogs
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1773905192
+c:8683a6972cb245fbbdb535dad6435a9930bb9374
+D:so:libc.musl-aarch64.so.1
+p:so:libcom_err.so.2=2.1
+F:usr
+F:usr/lib
+R:libcom_err.so.2
+a:0:0:777
+Z:Q16m4HrGizBiH4lG6Mxd5EL239L2U=
+R:libcom_err.so.2.1
+a:0:0:755
+Z:Q1Rp94FdYdEXVbbgsbFoHJy5ZOuxw=
 
 C:Q1nd3DZ6uRv/vKf+I4jGECIMBUisw=
 P:libcrypto3
@@ -536,6 +967,103 @@ R:legacy.so
 a:0:0:755
 Z:Q1EPilX2HBuDR5hBDWpvo5YEoO8KY=
 
+C:Q1Eaq8MdffqVIRD9EtBavIZ5eJqSI=
+P:libeconf
+V:0.8.3-r0
+A:aarch64
+S:27259
+I:135168
+T:Enhanced Config File Parser
+U:https://github.com/openSUSE/libeconf
+L:MIT
+o:libeconf
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1769107615
+c:62db33049768522f381410614d59c7d732f72c3a
+D:so:libc.musl-aarch64.so.1
+p:cmd:econftool=0.8.3-r0 so:libeconf.so.0=0.8.3
+F:usr
+F:usr/bin
+R:econftool
+a:0:0:755
+Z:Q1i+qbg3Q5YBraSl1hZSpyFeS0KAs=
+F:usr/lib
+R:libeconf.so.0
+a:0:0:777
+Z:Q1XXPYjzJhrxXI5VZg7dqOkHL9IyI=
+R:libeconf.so.0.8.3
+a:0:0:755
+Z:Q1GUWDK3m1qBOfwXpA0dfWQKzWaTQ=
+
+C:Q1JLUL+2dMZ+EpWBoaIsHD7VI7bUg=
+P:libgcc
+V:15.2.0-r5
+A:aarch64
+S:66323
+I:133008
+T:GNU C compiler runtime libraries
+U:https://gcc.gnu.org
+L:GPL-2.0-or-later AND LGPL-2.1-or-later
+o:gcc
+m:Ariadne Conill <ariadne@dereferenced.org>
+t:1780084766
+c:423a8ad043d07f2c7546c8ec3e2b0384cda360ae
+D:so:libc.musl-aarch64.so.1
+p:so:libgcc_s.so.1=1
+r:libstdc++ binutils
+F:usr
+F:usr/lib
+R:libgcc_s.so.1
+Z:Q1oLEjSe1l3ZPPNX36A67E60uPRjw=
+
+C:Q1zvilitDGXxjOFoXaG8ZJKsSrCeM=
+P:libidn2
+V:2.3.8-r0
+A:aarch64
+S:105430
+I:198640
+T:Encode/Decode library for internationalized domain names
+U:https://www.gnu.org/software/libidn#libidn2
+L:GPL-2.0-or-later OR LGPL-3.0-or-later
+o:libidn2
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1751290607
+c:8240e09aa2fdd8f9979b2016be082273965aff0c
+D:so:libc.musl-aarch64.so.1 so:libunistring.so.5
+p:so:libidn2.so.0=0.4.0
+F:usr
+F:usr/lib
+R:libidn2.so.0
+a:0:0:777
+Z:Q1zWJFGHJoB28flxvcZ6l/It9e9M0=
+R:libidn2.so.0.4.0
+a:0:0:755
+Z:Q1TiWwuTzEF8RH9JtsjUrNOavcc9k=
+
+C:Q1wNl5+kek1M3VEWlcXl8M4+jPHqI=
+P:libncursesw
+V:6.6_p20260516-r0
+A:aarch64
+S:161906
+I:396160
+T:Console display library (libncursesw)
+U:https://invisible-island.net/ncurses/
+L:X11
+o:ncurses
+m:Milan P. Stanić <mps@arvanta.net>
+t:1779608199
+c:2cee8a7328d061418336ad327b512d96bcd7bc5e
+D:ncurses-terminfo-base=6.6_p20260516-r0 so:libc.musl-aarch64.so.1
+p:so:libncursesw.so.6=6.6
+F:usr
+F:usr/lib
+R:libncursesw.so.6
+a:0:0:777
+Z:Q12NHLRgf8mJ8g+rwta6k24kr7Rqs=
+R:libncursesw.so.6.6
+a:0:0:755
+Z:Q1B1idl93gKYyFjYBSN4RmTdQ75o0=
+
 C:Q1fPvgmLY6scIS37WtG8V+V3AmPLY=
 P:libssl3
 V:3.5.9-r0
@@ -557,6 +1085,355 @@ F:usr/lib
 R:libssl.so.3
 a:0:0:755
 Z:Q1pV/TDlmOT55lmTX6pkEOSxLxmRw=
+
+C:Q16WWaNCGe8kVn4lkwb/3DGo6OyqY=
+P:libstdc++
+V:15.2.0-r5
+A:aarch64
+S:908984
+I:2820600
+T:GNU C++ standard runtime library
+U:https://gcc.gnu.org
+L:GPL-2.0-or-later AND LGPL-2.1-or-later
+o:gcc
+m:Ariadne Conill <ariadne@dereferenced.org>
+t:1780084766
+c:423a8ad043d07f2c7546c8ec3e2b0384cda360ae
+D:so:libc.musl-aarch64.so.1 so:libgcc_s.so.1
+p:so:libstdc++.so.6=6.0.34
+r:libstdc++ binutils
+F:usr
+F:usr/lib
+R:libstdc++.so.6
+a:0:0:777
+Z:Q13xodqmmp7grmddqTm/uStPQKf24=
+R:libstdc++.so.6.0.34
+a:0:0:755
+Z:Q148zKq2g7PieZXeMmr1lz+daDONs=
+
+C:Q1iQdlV+ylR4F/KgWhQ4xXrXvpq1Y=
+P:libunistring
+V:1.4.2-r0
+A:aarch64
+S:746169
+I:1967944
+T:Library for manipulating Unicode strings and C strings
+U:https://www.gnu.org/software/libunistring/
+L:GPL-2.0-or-later OR LGPL-3.0-or-later
+o:libunistring
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1776358990
+c:30d9f19340385b2cd16eaf1cc6a9a8b30c4afe1c
+D:so:libc.musl-aarch64.so.1
+p:so:libunistring.so.5=5.2.1
+F:usr
+F:usr/lib
+R:libunistring.so.5
+a:0:0:777
+Z:Q1kGDEh29/9wEgjohLVSSJbliROvQ=
+R:libunistring.so.5.2.1
+a:0:0:755
+Z:Q17CU1YXkB3Va91GYxfxuAR8fc+48=
+
+C:Q1LKMmQqcKc24+HxRtpDpV4z9SEMY=
+P:libuuid
+V:2.42.3-r1
+A:aarch64
+S:15385
+I:67544
+T:DCE compatible Universally Unique Identifier library
+U:https://git.kernel.org/cgit/utils/util-linux/util-linux.git
+L:BSD-3-Clause
+o:util-linux
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1788613309
+c:d98c55af59055e6ca60fbe36e171546918709965
+D:so:libc.musl-aarch64.so.1
+p:so:libuuid.so.1=1.3.0
+F:usr
+F:usr/lib
+R:libuuid.so.1
+a:0:0:777
+Z:Q1meeNppq8clexlr3c9Gp+aJEg3sg=
+R:libuuid.so.1.3.0
+a:0:0:755
+Z:Q1AihcyAQgzWujk8/+NBw2WRJSu4k=
+
+C:Q18dDF5q3vFk9W0HzFqymEQLgoO78=
+P:libxxhash
+V:0.8.3-r1
+A:aarch64
+S:21041
+I:67240
+T:Extremely fast non-cryptographic hash algorithm (libraries)
+U:https://cyan4973.github.io/xxHash/
+L:BSD-2-Clause
+o:xxhash
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1772466579
+c:3b2e469e223a5cb31932b1eae30c266e26b30148
+D:so:libc.musl-aarch64.so.1
+p:so:libxxhash.so.0=0.8.3
+F:usr
+F:usr/lib
+R:libxxhash.so.0
+a:0:0:777
+Z:Q1e0Xv711px1feNWuivhrQt0vlbH4=
+R:libxxhash.so.0.8.3
+a:0:0:755
+Z:Q1zqQG894p661rZkpsakfFxEK5m14=
+
+C:Q1PMg33uFHR5CDhNY3mSeZK4/cZaY=
+P:lvm2
+V:2.03.35-r2
+A:aarch64
+S:962168
+I:2343635
+T:Logical Volume Manager 2 utilities
+U:https://sourceware.org/lvm2/
+L:GPL-2.0-or-later AND LGPL-2.1-or-later AND BSD-2-Clause
+o:lvm2
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1780336188
+c:c7d0382051652f7d6d8c3f4a3a0a2fb93e1317fd
+D:lvm2-libs=2.03.35-r2 so:libaio.so.1 so:libblkid.so.1 so:libc.musl-aarch64.so.1 so:libdevmapper-event.so.1.02
+p:cmd:lvchange=2.03.35-r2 cmd:lvconvert=2.03.35-r2 cmd:lvcreate=2.03.35-r2 cmd:lvdisplay=2.03.35-r2 cmd:lvextend=2.03.35-r2 cmd:lvm=2.03.35-r2 cmd:lvmconfig=2.03.35-r2 cmd:lvmdevices=2.03.35-r2 cmd:lvmdiskscan=2.03.35-r2 cmd:lvmpersist=2.03.35-r2 cmd:lvmsadc=2.03.35-r2 cmd:lvmsar=2.03.35-r2 cmd:lvreduce=2.03.35-r2 cmd:lvremove=2.03.35-r2 cmd:lvrename=2.03.35-r2 cmd:lvresize=2.03.35-r2 cmd:lvs=2.03.35-r2 cmd:lvscan=2.03.35-r2 cmd:pvchange=2.03.35-r2 cmd:pvck=2.03.35-r2 cmd:pvcreate=2.03.35-r2 cmd:pvdisplay=2.03.35-r2 cmd:pvmove=2.03.35-r2 cmd:pvremove=2.03.35-r2 cmd:pvresize=2.03.35-r2 cmd:pvs=2.03.35-r2 cmd:pvscan=2.03.35-r2 cmd:vgcfgbackup=2.03.35-r2 cmd:vgcfgrestore=2.03.35-r2 cmd:vgchange=2.03.35-r2 cmd:vgck=2.03.35-r2 cmd:vgconvert=2.03.35-r2 cmd:vgcreate=2.03.35-r2 cmd:vgdisplay=2.03.35-r2 cmd:vgexport=2.03.35-r2 cmd:vgextend=2.03.35-r2 cmd:vgimport=2.03.35-r2 cmd:vgimportclone=2.03.35-r2 cmd:vgimportdevices=2.03.35-r2 cmd:vgmerge=2.03.35-r2 cmd:vgmknodes=2.03.35-r2 cmd:vgreduce=2.03.35-r2 cmd:vgremove=2.03.35-r2 cmd:vgrename=2.03.35-r2 cmd:vgs=2.03.35-r2 cmd:vgscan=2.03.35-r2 cmd:vgsplit=2.03.35-r2
+F:etc
+F:etc/lvm
+R:lvm.conf
+Z:Q1DLvh1j8vfRWy2lMjukZbw46uMKw=
+R:lvmlocal.conf
+Z:Q123DO6dE9HozpyAiVd8kzmjSRmLc=
+F:etc/lvm/archive
+F:etc/lvm/backup
+F:etc/lvm/profile
+R:cache-mq.profile
+Z:Q1qtsN5dGZ7LiLPenasWYOAutA5uM=
+R:cache-smq.profile
+Z:Q1OXMdNUuXm0kV8F/93SPOERmJqZ0=
+R:command_profile_template.profile
+Z:Q1i1kkX3jMDZUGLXPV6Lq1XiPXKe4=
+R:lvmdbusd.profile
+Z:Q12zLOmrJBFCOGvXTQn3YAw0LBDGI=
+R:metadata_profile_template.profile
+Z:Q1fl9qGCxV7cBqUoTL/NODatExxmE=
+R:thin-generic.profile
+Z:Q1R8RhoVb6NgR5kxSadrh66Ij9xLo=
+R:thin-performance.profile
+Z:Q1LunUEv2ecEg1ypzIGV985Dyund8=
+R:vdo-small.profile
+Z:Q1NTuL1p2E4SWCEJ1d6fkb1WlVtBo=
+F:sbin
+R:lvchange
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:lvconvert
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:lvcreate
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:lvdisplay
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:lvextend
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:lvm
+a:0:0:755
+Z:Q1A5gucUQ0sJrEkgj31Q+TDj3qvDM=
+R:lvmconfig
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:lvmdevices
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:lvmdiskscan
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:lvmpersist
+a:0:0:755
+Z:Q1VYBWMMkXBudDYUtF30cawBkm/3E=
+R:lvmsadc
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:lvmsar
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:lvreduce
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:lvremove
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:lvrename
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:lvresize
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:lvs
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:lvscan
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:pvchange
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:pvck
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:pvcreate
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:pvdisplay
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:pvmove
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:pvremove
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:pvresize
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:pvs
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:pvscan
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:vgcfgbackup
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:vgcfgrestore
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:vgchange
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:vgck
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:vgconvert
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:vgcreate
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:vgdisplay
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:vgexport
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:vgextend
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:vgimport
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:vgimportclone
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:vgimportdevices
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:vgmerge
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:vgmknodes
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:vgreduce
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:vgremove
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:vgrename
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:vgs
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:vgscan
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+R:vgsplit
+a:0:0:777
+Z:Q1YyWckSN/saHEx8AXHdO5ZmaUhKE=
+F:usr
+F:usr/libexec
+R:lvresize_fs_helper
+a:0:0:755
+Z:Q1jq7ZsNCHupdqCdAMgwzYt7gn8WQ=
+
+C:Q1ayLFP04KqrXBx8chefoKRol1a2A=
+P:lvm2-libs
+V:2.03.35-r2
+A:aarch64
+S:911362
+I:2526840
+T:LVM2 shared libraries
+U:https://sourceware.org/lvm2/
+L:GPL-2.0-or-later AND LGPL-2.1-or-later AND BSD-2-Clause
+o:lvm2
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1780336188
+c:c7d0382051652f7d6d8c3f4a3a0a2fb93e1317fd
+D:so:libaio.so.1 so:libblkid.so.1 so:libc.musl-aarch64.so.1 so:libdevmapper-event.so.1.02 so:libdevmapper.so.1.02
+p:so:libdevmapper-event-lvm2.so.2.03=2.03 so:liblvm2cmd.so.2.03=2.03
+F:usr
+F:usr/lib
+R:libdevmapper-event-lvm2.so.2.03
+a:0:0:755
+Z:Q14hWrfhrGxqdwV6c2thpMGYyLNco=
+R:liblvm2cmd.so.2.03
+a:0:0:755
+Z:Q1SiUzLrgaq+itOjPqdEoLxpuqZdk=
+F:usr/lib/device-mapper
+R:libdevmapper-event-lvm2mirror.so
+a:0:0:755
+Z:Q1Z5seZTeU68NkkpuCAicfpJitWMI=
+R:libdevmapper-event-lvm2raid.so
+a:0:0:755
+Z:Q1In1it9uZi3k4Opx9HuvPTZgbGh4=
+R:libdevmapper-event-lvm2snapshot.so
+a:0:0:755
+Z:Q1RvzzBpr0o3KZQvmueLfRDRliPgA=
+R:libdevmapper-event-lvm2thin.so
+a:0:0:755
+Z:Q1pjgNfBsWnjA0dEAbHvFX1tdMkV0=
+R:libdevmapper-event-lvm2vdo.so
+a:0:0:755
+Z:Q1fO7Vm6g6p0Gicy0gVx+f73J2VMM=
+
+C:Q1RioRKt15XaaI2RhIih1C8TkbOTU=
+P:lz4-libs
+V:1.10.0-r1
+A:aarch64
+S:82505
+I:198392
+T:LZ4 is lossless compression algorithm with fast decoder @ multiple GB/s per core. (libraries)
+U:https://github.com/lz4/lz4
+L:BSD-2-Clause AND GPL-2.0-or-later
+o:lz4
+m:Stuart Cardall <developer@it-offshore.co.uk>
+t:1773270798
+c:1f16962f34234a77fab0f4651459c4381b4a0cd6
+D:so:libc.musl-aarch64.so.1
+p:so:liblz4.so.1=1.10.0
+F:usr
+F:usr/lib
+R:liblz4.so.1
+a:0:0:777
+Z:Q1Ayj6Lx/B7VDjD3ZgMwQFGlfAMKo=
+R:liblz4.so.1.10.0
+a:0:0:755
+Z:Q1ds3Lgj8mpREheufm47Pz3CAtMAw=
 
 C:Q1LxWdAiUjx6a3hymmYymFy3cU++Y=
 P:musl
@@ -614,6 +1491,235 @@ Z:Q1JL23iVPqAJ2FPrSvTFMvk2yCpus=
 R:ldd
 a:0:0:755
 Z:Q1r+KYty/HCLl4p4dvPt8kCb1mhB0=
+
+C:Q1/MzFElM7Tf9vRK02sG+bQ+iEjR8=
+P:ncurses-terminfo-base
+V:6.6_p20260516-r0
+A:aarch64
+S:22150
+I:103017
+T:Descriptions of common terminals
+U:https://invisible-island.net/ncurses/
+L:X11
+o:ncurses
+m:Milan P. Stanić <mps@arvanta.net>
+t:1779608199
+c:2cee8a7328d061418336ad327b512d96bcd7bc5e
+F:etc
+F:etc/terminfo
+F:etc/terminfo/a
+R:alacritty
+Z:Q1XC1qDQJC3rNfjuBmp2OWdoVyqj0=
+R:ansi
+Z:Q1tSEa5MINaemROxdcNkXFzpeDfOM=
+F:etc/terminfo/d
+R:dumb
+Z:Q130tNj6QTfoVRDdsEyEzHsL/FGPY=
+F:etc/terminfo/g
+R:gnome
+Z:Q17R2bGGSiYsK51TRpQ71eEWnFgAY=
+R:gnome-256color
+Z:Q17Ux5y36tPqt+d2Up0dMzbfG/ySY=
+F:etc/terminfo/k
+R:konsole
+Z:Q15SCTrc6/XG7yxpELVlHtTjZVfig=
+R:konsole-256color
+Z:Q1e0kkCmamsojqhm+i1VW0abj8G+U=
+R:konsole-linux
+Z:Q1EQJx0zupkMdxNCf5AEPvfTNf8/E=
+F:etc/terminfo/l
+R:linux
+Z:Q1zqBnMkPfGLaYLeVvlTza79ph0l0=
+F:etc/terminfo/p
+R:putty
+Z:Q1rcSMtge2aGOgSFmK/i07iJdueNU=
+R:putty-256color
+Z:Q12Nb3CAMrfJ8EKHPx2KkmgYMAZvo=
+F:etc/terminfo/r
+R:rxvt
+Z:Q1PrX7CuY0NePqs3MnzZqFJ1/Pmgw=
+R:rxvt-256color
+Z:Q1aIrL+06nty9YWdcnxXKlF8w6DqU=
+F:etc/terminfo/s
+R:screen
+Z:Q1hj856lp3Hq4ITnvTTM9neh+q+0I=
+R:screen-256color
+Z:Q1fcfYP4GCrYXB5Jm3IG/RE3sgDGo=
+R:st-0.6
+Z:Q1oj98bZX392+lL17mVRxgnZU/sLs=
+R:st-0.7
+Z:Q1Y7HxYHxUlmnvRcFMqvPYnUiXVLk=
+R:st-0.8
+Z:Q1rXRPbwHinIuoCjowkBddXG7n+aA=
+R:st-0.8.5
+Z:Q1a+HR+e3f5A8SlNTPktjvkSNiCLM=
+R:st-16color
+Z:Q14ZuFrgbx0dAolyL5eXaS06hZQPE=
+R:st-256color
+Z:Q17AZI33ycsg8Kd3QIelqW7Y7Vqgw=
+R:st-direct
+Z:Q1tAqohLF1oHbM8BphFXDa+v2WkaM=
+R:sun
+Z:Q1+vaxsz1sOmquMfe2V4ELYXHZGo0=
+F:etc/terminfo/t
+R:terminator
+Z:Q1bCcbZ51iNb2FoDW7e6k8GS0E7cM=
+R:terminology
+Z:Q1KPSpyNBiw36rS9TN27SRuFfh/ys=
+R:terminology-0.6.1
+Z:Q1n+ZGyS0QNm1e/fTQva6nhJvca7Q=
+R:terminology-1.0.0
+Z:Q1WBapZ+DeHfCE3N8myezRCFRXdbI=
+R:terminology-1.8.1
+Z:Q1D4nskrIRNsvvdG+vnCzQyZC5Z4w=
+R:tmux
+Z:Q1tzpi6NUW5Hhkt9zzg+WvZ74k3Ic=
+R:tmux-256color
+Z:Q18p19BuCWRiEYGNMUNPARaLJLC6A=
+F:etc/terminfo/v
+R:vt100
+Z:Q1/75+ot2phUvK/NurRLgscS3WLRc=
+R:vt102
+Z:Q1dXAz3PJtAc9CFsOg366R9NB0g40=
+R:vt200
+a:0:0:777
+Z:Q1jB1H8gvB2e6JV/EEPj0rooiKZE0=
+R:vt220
+Z:Q14FVqXCBOQA9r81lkOg/NOX36LhQ=
+R:vt52
+Z:Q1vWEHidCSxgxe7l+rGRDv5zDYHJY=
+R:vte
+Z:Q1WwC10iz4wZhkoEhzfw5SlRYwwnA=
+R:vte-256color
+Z:Q1unY6NNfL7Mlz/5jg6YtP6EEcj7o=
+F:etc/terminfo/x
+R:xterm
+Z:Q1qbxE0O83Xs3iU/OVVYBJTxckoBA=
+R:xterm-256color
+Z:Q1ljFudNffLuhjsYU0lXvk3K1wjDA=
+R:xterm-color
+Z:Q1TtNrrTCdpZUEqJSq+7C9L6sOaBk=
+R:xterm-xfree86
+Z:Q1c14wDqoLedyw9mg+mGFWX9P4hNo=
+
+C:Q1ysonEVdGStU1CpnZI5rw6zPF+Jw=
+P:parted
+V:3.7-r0
+A:aarch64
+S:227362
+I:665520
+T:Utility to create, destroy, resize, check and copy partitions
+U:https://www.gnu.org/software/parted/parted.html
+L:GPL-3.0-or-later
+o:parted
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1778421131
+c:e98b87fc087ad8a95585b3b00045cfc7e0972e92
+D:so:libblkid.so.1 so:libc.musl-aarch64.so.1 so:libdevmapper.so.1.02 so:libncursesw.so.6 so:libreadline.so.8 so:libuuid.so.1
+p:cmd:parted=3.7-r0 cmd:partprobe=3.7-r0 so:libparted-fs-resize.so.0=0.0.5 so:libparted.so.2=2.0.5
+F:usr
+F:usr/lib
+R:libparted-fs-resize.so.0
+a:0:0:777
+Z:Q177oPyPowr+NDeza5YOyojATm1RA=
+R:libparted-fs-resize.so.0.0.5
+a:0:0:755
+Z:Q1oCNGOjmDJBj5OU4Dp3HgTOUJCI4=
+R:libparted.so.2
+a:0:0:777
+Z:Q1ev7F+pNARzxyiLpDTtC+Jp1Za7E=
+R:libparted.so.2.0.5
+a:0:0:755
+Z:Q19yxAyEY4640F10nuTp89jQQjU8I=
+F:usr/sbin
+R:parted
+a:0:0:755
+Z:Q1yIJyBA+8SezsC/Ak0sQUYflQYf8=
+R:partprobe
+a:0:0:755
+Z:Q1zH7YvXFU7vJxc554qx6H+WUF38I=
+
+C:Q1zJBThxD2zly3sKr5Q3DmbaFN320=
+P:popt
+V:1.19-r4
+A:aarch64
+S:22013
+I:67912
+T:commandline option parser
+U:https://github.com/rpm-software-management/popt
+L:MIT
+o:popt
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1726658779
+c:d3abe30d43524bed75a29a3006e703ab51836548
+D:so:libc.musl-aarch64.so.1
+p:so:libpopt.so.0=0.0.2
+F:usr
+F:usr/lib
+R:libpopt.so.0
+a:0:0:777
+Z:Q1OaJVEWraaPJLHqfzz+cUsFnGRqQ=
+R:libpopt.so.0.0.2
+a:0:0:755
+Z:Q1bWoSCCFj4VIwFm6bT4nYZciIVqs=
+
+C:Q1GPvWxvOSv5J0EQfi4YdIeWwjGK8=
+P:readline
+V:8.3.3-r1
+A:aarch64
+S:129706
+I:352692
+T:GNU readline library
+U:https://tiswww.cwru.edu/php/chet/readline/rltop.html
+L:GPL-3.0-or-later
+o:readline
+m:qaqland <qaq@qaq.land>
+t:1769144791
+c:a854c03acdac188901fb012f7acbee70a36e8041
+D:so:libc.musl-aarch64.so.1 so:libncursesw.so.6
+p:so:libreadline.so.8=8.3
+F:etc
+R:inputrc
+Z:Q1ilcgkuEseXEH6iMo9UNjLn1pPfg=
+F:usr
+F:usr/lib
+R:libreadline.so.8
+a:0:0:777
+Z:Q1HHpDemLeh+3yBonhz6hJKYeFeGI=
+R:libreadline.so.8.3
+a:0:0:755
+Z:Q1gX3QYk/TvGDY7uUiN0svjCV8bMc=
+
+C:Q10OpOtNs7hvO/aQdlrQpx0qi5doY=
+P:rsync
+V:3.5.2-r1
+A:aarch64
+S:242565
+I:483043
+T:A file transfer program to keep remote files in sync
+U:https://rsync.samba.org/
+L:GPL-3.0-or-later
+o:rsync
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1794053600
+c:c14aaef773a9d3657c429490f68fceaf0a8a94fb
+k:900
+D:so:libacl.so.1 so:libc.musl-aarch64.so.1 so:libidn2.so.0 so:liblz4.so.1 so:libpopt.so.0 so:libxxhash.so.0 so:libz.so.1 so:libzstd.so.1
+p:cmd:rsync-ssl=3.5.2-r1 cmd:rsync=3.5.2-r1
+F:etc
+R:rsyncd.conf
+Z:Q1hEHaJu4qAA3ZbXXZORysFaewymM=
+F:etc/logrotate.d
+R:rsyncd
+Z:Q10ne/rIcyUjNACPy/NQ/okM38jOU=
+F:usr
+F:usr/bin
+R:rsync
+a:0:0:755
+Z:Q1aJwBSGL0EuNn02VmqcET8RQ3Mr8=
+R:rsync-ssl
+a:0:0:755
+Z:Q1k3RA7K3NyGwaGLwCaoGrU8TdX0c=
 
 C:Q13IwcpjYtZI8DZAGEuviRS2K2Q/s=
 P:scanelf
@@ -683,4 +1789,67 @@ Z:Q1tB+V0rGZ237TINW/WVwfykixU6w=
 R:libz.so.1.3.2
 a:0:0:755
 Z:Q1MZeTwSPILS4UryChSXeWM+l0ypI=
+
+C:Q1bnvqnY08bslCaggpFv8ZbeaEb1Y=
+P:zstd
+V:1.6.0-r1
+A:aarch64
+S:128786
+I:339142
+T:Zstandard - Fast real-time compression algorithm
+U:https://facebook.github.io/zstd/
+L:BSD-3-Clause OR GPL-2.0-or-later
+o:zstd
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1795530414
+c:8875de0237da8c118a74218f07ab60adf722e419
+D:zstd-libs=1.6.0-r1 so:libc.musl-aarch64.so.1 so:libgcc_s.so.1 so:libstdc++.so.6 so:libzstd.so.1
+p:cmd:pzstd=1.6.0-r1 cmd:unzstd=1.6.0-r1 cmd:zstd=1.6.0-r1 cmd:zstdcat=1.6.0-r1 cmd:zstdgrep=1.6.0-r1 cmd:zstdless=1.6.0-r1 cmd:zstdmt=1.6.0-r1
+F:usr
+F:usr/bin
+R:pzstd
+a:0:0:755
+Z:Q1yVWuFT6MF7MH0OAIiTPAv9bcgEE=
+R:unzstd
+a:0:0:777
+Z:Q1xPL093jsYYF9tgTww5MCiFqbMpU=
+R:zstd
+a:0:0:755
+Z:Q1/JWpSCBAvXMKU3W3WbMS1zIGCr4=
+R:zstdcat
+a:0:0:777
+Z:Q1xPL093jsYYF9tgTww5MCiFqbMpU=
+R:zstdgrep
+a:0:0:755
+Z:Q10AetdDizQYE8n/jFMAghHfBJwp0=
+R:zstdless
+a:0:0:755
+Z:Q1kewygvN5b9HHikBIV84z7WGvvQk=
+R:zstdmt
+a:0:0:777
+Z:Q1xPL093jsYYF9tgTww5MCiFqbMpU=
+
+C:Q1Mb4zp8ZWv+WRCXnJh9eLwoRO4hQ=
+P:zstd-libs
+V:1.6.0-r1
+A:aarch64
+S:337611
+I:591704
+T:Zstandard - Fast real-time compression algorithm (libraries)
+U:https://facebook.github.io/zstd/
+L:BSD-3-Clause OR GPL-2.0-or-later
+o:zstd
+m:Natanael Copa <ncopa@alpinelinux.org>
+t:1795530414
+c:8875de0237da8c118a74218f07ab60adf722e419
+D:so:libc.musl-aarch64.so.1
+p:so:libzstd.so.1=1.6.0
+F:usr
+F:usr/lib
+R:libzstd.so.1
+a:0:0:777
+Z:Q1DJEMOb3rJ+pew2IvxDJBzYK7cAA=
+R:libzstd.so.1.6.0
+a:0:0:755
+Z:Q13QFtx/S18ylWVmHBzxNU+9F8FFw=
 

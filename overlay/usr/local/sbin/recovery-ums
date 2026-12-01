@@ -1,0 +1,55 @@
+#!/bin/sh
+# Toggle USB Mass Storage (UMS) via configfs gadget
+# Usage: recovery-ums enable <blockdev|partlabel>
+#        recovery-ums disable
+
+set -eu
+
+G=/sys/kernel/config/usb_gadget/g1
+ACTION="${1:-}"
+
+[ -d "$G" ] || { echo "USB gadget $G not initialized" >&2; exit 1; }
+UDC=$(ls /sys/class/udc 2>/dev/null | head -n 1)
+[ -n "$UDC" ] || { echo "No UDC found" >&2; exit 1; }
+
+rebind_udc() {
+    echo "" > "$G/UDC" 2>/dev/null || true
+    sleep 1
+    echo "$UDC" > "$G/UDC"
+}
+
+case "$ACTION" in
+    enable)
+        TARGET="${2:-}"
+        [ -n "$TARGET" ] || { echo "Usage: recovery-ums enable <blockdev|partlabel>" >&2; exit 1; }
+        if [ ! -b "$TARGET" ] && [ -b "/dev/disk/by-partlabel/$TARGET" ]; then
+            TARGET="/dev/disk/by-partlabel/$TARGET"
+        fi
+        [ -b "$TARGET" ] || { echo "Block device not found: $TARGET" >&2; exit 1; }
+
+        # Unmount if currently mounted
+        grep -q "^$TARGET " /proc/mounts 2>/dev/null && umount "$TARGET"
+
+        mkdir -p "$G/functions/mass_storage.usb0/lun.0"
+        echo 1 > "$G/functions/mass_storage.usb0/lun.0/removable" 2>/dev/null || true
+        echo 0 > "$G/functions/mass_storage.usb0/lun.0/ro" 2>/dev/null || true
+        echo "$TARGET" > "$G/functions/mass_storage.usb0/lun.0/file"
+        ln -sf "$G/functions/mass_storage.usb0" "$G/configs/c.1/"
+        rebind_udc
+        echo "[recovery-ums] enabled UMS for $TARGET on $UDC"
+        ;;
+    disable)
+        if [ -d "$G/functions/mass_storage.usb0" ]; then
+            echo "" > "$G/functions/mass_storage.usb0/lun.0/file" 2>/dev/null || true
+            rm -f "$G/configs/c.1/mass_storage.usb0"
+            rebind_udc
+            echo "[recovery-ums] disabled UMS on $UDC"
+        else
+            echo "[recovery-ums] UMS not active"
+        fi
+        ;;
+    *)
+        echo "Usage: recovery-ums {enable <blockdev|partlabel>|disable}" >&2
+        exit 2
+        ;;
+esac

@@ -74,10 +74,8 @@ assemble_initramfs() {
     fi
 
     # Permissions
-    chmod 0755 "$staging/init" 2>/dev/null || true
-    [ -f "$staging/etc/init.d/rcS" ] && chmod 0755 "$staging/etc/init.d/rcS"
-    [ -f "$staging/usr/local/sbin/serial-shell" ] && chmod 0755 "$staging/usr/local/sbin/serial-shell"
-    [ -f "$staging/usr/local/sbin/recovery-power" ] && chmod 0755 "$staging/usr/local/sbin/recovery-power"
+    chmod 0755 "$staging/init" "$staging/etc/init.d/rcS" 2>/dev/null || true
+    chmod 0755 "$staging"/sbin/silex-* "$staging"/usr/local/sbin/* "$staging"/usr/local/bin/* 2>/dev/null || true
     [ -f "$staging/sbin/init" ] || true
 
     # Build cpio.gz

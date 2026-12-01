@@ -3,7 +3,8 @@
 # Runs under busybox init via /etc/inittab.
 
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-export PATH
+TZ='CST-8'
+export PATH TZ
 
 RECOVERY_VERSION="0.1.0-dev"
 LOG=/tmp/recovery.log
@@ -14,7 +15,6 @@ log() {
     echo "$msg" >> "$LOG" 2>/dev/null
     [ -n "$PERSIST_LOG" ] && echo "$(date '+%H:%M:%S' 2>/dev/null || echo ?) $msg" >> "$PERSIST_LOG" 2>/dev/null
     echo "$msg" > /dev/kmsg 2>/dev/null
-    echo "$msg" > /dev/tty0 2>/dev/null
 }
 
 warn() { log "WARN: $*"; }
@@ -47,18 +47,28 @@ bringup_backlight() {
         [ -d "$bl" ] || continue
         max=$(cat "$bl/max_brightness" 2>/dev/null || echo 0)
         [ "$max" -gt 0 ] 2>/dev/null || continue
-        # Use ~60% or at least 1
         val=$((max * 60 / 100))
         [ "$val" -lt 1 ] && val=1
         echo "$val" > "$bl/brightness" 2>/dev/null && log "backlight: $bl=$val/$max"
     done
+    # MTK lcd-backlight often appears as LED
+    for led in /sys/class/leds/*lcd-backlight* /sys/class/leds/*backlight*; do
+        [ -d "$led" ] || continue
+        max=$(cat "$led/max_brightness" 2>/dev/null || echo 255)
+        [ "$max" -gt 0 ] 2>/dev/null || max=255
+        val=$((max * 60 / 100))
+        [ "$val" -lt 1 ] && val=1
+        echo "$val" > "$led/brightness" 2>/dev/null && log "backlight-led: $led=$val/$max"
+    done
 }
 
 signal_alive() {
-    # LED/vibrator as "kernel alive" signal - best effort, non-fatal.
+    # Keep flashlight off by default; pulse vibrator briefly as alive signal.
     for led in /sys/class/leds/*/brightness; do
         [ -w "$led" ] || continue
-        case "$led" in *vibrator*) continue ;; esac
+        case "$led" in
+            *vibrator*|*torch*|*flashlight*|*flash*) echo 0 > "$led" 2>/dev/null || true; continue ;;
+        esac
         echo 255 > "$led" 2>/dev/null || true
     done
     if [ -w /sys/class/leds/vibrator/duration ] && [ -w /sys/class/leds/vibrator/activate ]; then
@@ -70,19 +80,24 @@ signal_alive() {
 clear_bcb() {
     # Clear Android BCB "boot-recovery" to avoid reboot loop. Best effort.
     misc=""
-    for p in /dev/disk/by-partlabel/misc /dev/block/by-name/misc /dev/mmcblk0p?*; do
-        [ -b "$p" ] || continue
-        name=$(basename "$p")
-        case "$p" in
-            *by-partlabel/misc|*by-name/misc) misc="$p"; break ;;
-        esac
-        # fallback: probe partition name if available
-        if [ -f "/sys/class/block/$name/partition" ]; then
-            partlabel=$(cat "/sys/class/block/$name/uevent" 2>/dev/null | grep '^PARTNAME=' | cut -d= -f2)
-            [ "$partlabel" = "misc" ] && { misc="$p"; break; }
-        fi
+    for label in misc para; do
+        for p in "/dev/disk/by-partlabel/$label" "/dev/block/by-name/$label"; do
+            [ -b "$p" ] && { misc="$p"; break 2; }
+        done
     done
-    [ -z "$misc" ] && { warn "misc partition not found; skip BCB clear"; return 0; }
+    if [ -z "$misc" ]; then
+        for p in /dev/mmcblk[0-9]p?*; do
+            [ -b "$p" ] || continue
+            name=$(basename "$p")
+            if [ -f "/sys/class/block/$name/partition" ]; then
+                partlabel=$(cat "/sys/class/block/$name/uevent" 2>/dev/null | grep '^PARTNAME=' | cut -d= -f2)
+                case "$partlabel" in
+                    misc|para) misc="$p"; break ;;
+                esac
+            fi
+        done
+    fi
+    [ -z "$misc" ] && { warn "misc/para partition not found; skip BCB clear"; return 0; }
     # Only clear if it looks like boot-recovery
     magic=$(dd if="$misc" bs=1 count=32 2>/dev/null | tr -d '\000')
     case "$magic" in
@@ -98,21 +113,18 @@ clear_bcb() {
 }
 
 setup_gadget() {
-    log "setup_gadget: start"
-    raw_dump_log
+    log "setup_gadget: start (NCM+ACM)"
     G=/sys/kernel/config/usb_gadget/g1
-    [ -d /sys/kernel/config/usb_gadget ] || { warn "configfs gadget not available"; raw_dump_log; return 1; }
-    # Clean stale gadget if present
+    [ -d /sys/kernel/config/usb_gadget ] || { warn "configfs gadget not available"; return 1; }
     if [ -d "$G" ]; then
         echo "" > "$G/UDC" 2>/dev/null || true
-        rm -f "$G/configs/c.1/"* 2>/dev/null || true
+        rm -f "$G/os_desc/c.1" "$G/configs/c.1/"* 2>/dev/null || true
         rmdir "$G/configs/c.1/strings/0x409" "$G/configs/c.1" 2>/dev/null || true
         rmdir "$G/functions/"* 2>/dev/null || true
         rmdir "$G/strings/0x409" 2>/dev/null || true
         rmdir "$G" 2>/dev/null || true
     fi
-    log "setup_gadget: configfs cleaned"
-    raw_dump_log
+
     mkdir -p "$G" || return 1
     echo 0x1d6b > "$G/idVendor"
     echo 0x0104 > "$G/idProduct"
@@ -126,42 +138,51 @@ setup_gadget() {
     echo "NCM+ACM" > "$G/configs/c.1/strings/0x409/configuration"
     echo 250 > "$G/configs/c.1/MaxPower" 2>/dev/null || true
 
-    # NCM for network
     if mkdir -p "$G/functions/ncm.usb0" 2>/dev/null; then
         echo "02:1d:6b:01:04:01" > "$G/functions/ncm.usb0/dev_addr" 2>/dev/null || true
         echo "02:1d:6b:01:04:02" > "$G/functions/ncm.usb0/host_addr" 2>/dev/null || true
         ln -sf "$G/functions/ncm.usb0" "$G/configs/c.1/" 2>/dev/null || true
-    else
-        warn "NCM function unavailable"
     fi
 
-    # ACM for serial console
     if mkdir -p "$G/functions/acm.usb0" 2>/dev/null; then
         ln -sf "$G/functions/acm.usb0" "$G/configs/c.1/" 2>/dev/null || true
-    else
-        warn "ACM function unavailable"
     fi
 
-    # Bind UDC
     log "setup_gadget: waiting for UDC"
-    raw_dump_log
     UDC=""
     i=0
     while [ "$i" -lt 30 ]; do
         UDC=$(ls /sys/class/udc 2>/dev/null | head -n 1)
         [ -n "$UDC" ] && break
-        [ $((i % 10)) -eq 0 ] && raw_dump_log
         i=$((i + 1))
         sleep 1
     done
     if [ -z "$UDC" ]; then
         warn "no UDC found"
-        raw_dump_log
         return 1
     fi
-    echo "$UDC" > "$G/UDC" 2>/dev/null || { warn "UDC bind failed"; raw_dump_log; return 1; }
+    echo "$UDC" > "$G/UDC" 2>/dev/null || { warn "UDC bind failed"; return 1; }
     log "gadget bound: $UDC (NCM+ACM)"
-    raw_dump_log
+    (
+        j=0
+        while [ "$j" -lt 60 ]; do
+            for t in /sys/class/tty/ttyGS*; do
+                [ -e "$t/dev" ] || continue
+                dev=$(cat "$t/dev" 2>/dev/null)
+                maj="${dev%%:*}"; min="${dev##*:}"
+                name=$(basename "$t")
+                [ -c "/dev/$name" ] || mknod "/dev/$name" c "$maj" "$min" 2>/dev/null || true
+            done
+            if [ -c /dev/ttyGS0 ]; then
+                while true; do
+                    setsid cttyhack /bin/sh </dev/ttyGS0 >/dev/ttyGS0 2>&1 || setsid /bin/sh </dev/ttyGS0 >/dev/ttyGS0 2>&1
+                    sleep 1
+                done
+            fi
+            j=$((j + 1))
+            sleep 1
+        done
+    ) &
     return 0
 }
 
@@ -263,27 +284,6 @@ setup_persistent_log() {
     return 0
 }
 
-early_raw_marker() {
-    _msg="===SILEX_RAW_LOG===
-EARLY_MARKER $(date 2>/dev/null)
-$(cat /proc/cmdline 2>/dev/null)
-===RECOVERY_LOG===
-$(cat /tmp/recovery.log 2>/dev/null | tail -60)
-===END===
-"
-    for _idx in 40 39 9 2 19 20; do
-        _dev="/dev/mmcblk0p${_idx}"
-        [ -b "$_dev" ] || mknod "$_dev" b 259 "$_idx" 2>/dev/null || true
-        [ -b "$_dev" ] || continue
-        _sz=$(cat "/sys/class/block/mmcblk0p${_idx}/size" 2>/dev/null)
-        case "$_idx" in 40) _sz=${_sz:-884736};; 39) _sz=${_sz:-65536};; 19) _sz=${_sz:-40960};; *) _sz=${_sz:-2048};; esac
-        _seek=$((_sz - 256))
-        [ "$_seek" -gt 0 ] || continue
-        printf '%s\n' "$_msg" | dd of="$_dev" bs=512 seek="$_seek" conv=notrunc 2>/dev/null || true
-    done
-    sync 2>/dev/null || true
-}
-
 raw_dump_log() {
     # Last-resort debug: write log to end of cache partition (p40) raw.
     _dev=""
@@ -291,32 +291,45 @@ raw_dump_log() {
         [ -b "$_c" ] && { _dev="$_c"; break; }
     done
     if [ -z "$_dev" ]; then
-        # p40 is 259:8 on dandelion/blossom (seen on 7.1 system)
-        mknod /tmp/mmcblk0p40 b 259 8 2>/dev/null && _dev=/tmp/mmcblk0p40
+        mknod /dev/mmcblk0p40 b 259 8 2>/dev/null && _dev=/dev/mmcblk0p40
     fi
     [ -n "$_dev" ] || return 0
     _sz=$(cat /sys/class/block/mmcblk0p40/size 2>/dev/null)
-    [ -z "$_sz" ] && _sz=$(blockdev --getsz 2>/dev/null "$_dev" 2>/dev/null)
-    [ -z "$_sz" ] && _sz=884736  # p40 cache 432M fallback
+    [ -z "$_sz" ] && _sz=884736
     _seek=$((_sz - 256))
     [ "$_seek" -gt 0 ] || return 0
+    _tmp=/tmp/.rawlog
     {
         echo "===SILEX_RAW_LOG==="
         date 2>/dev/null
         uname -a 2>/dev/null
         cat /proc/cmdline 2>/dev/null
         echo "===RECOVERY_LOG==="
-        cat /tmp/recovery.log 2>/dev/null
+        tail -120 /tmp/recovery.log 2>/dev/null
         echo "===DMESG==="
-        dmesg 2>/dev/null | tail -200
+        dmesg 2>/dev/null | tail -120
         echo "===PS==="
         ps w 2>/dev/null
         echo "===MOUNTS==="
         mount 2>/dev/null
         echo "===IP==="
         ip addr 2>/dev/null
+        echo "===FB==="
+        cat /tmp/fbcon-log.err 2>/dev/null | tail -40
+        for f in /sys/class/graphics/fb0/*; do [ -f "$f" ] && printf '%s=' "$(basename "$f")" && cat "$f" 2>/dev/null; done
+        echo "===SERIAL==="
+        ls -l /dev/ttyGS* /dev/ttyACM* 2>/dev/null
+        ls /sys/class/tty/ 2>/dev/null | grep GS
+        for t in /sys/class/tty/ttyGS*; do [ -e "$t/dev" ] && echo "$t=$(cat $t/dev 2>/dev/null)"; done
+        ps w 2>/dev/null | grep -E 'serial-shell|cttyhack|getty|ttyGS|sh.*ttyGS' | grep -v grep
+        cat /sys/kernel/config/usb_gadget/g1/UDC 2>/dev/null
+        ls /sys/kernel/config/usb_gadget/g1/functions 2>/dev/null
+        echo "===GADGET==="
+        ls /sys/class/udc 2>/dev/null
+        cat /sys/kernel/config/usb_gadget/g1/configs/c.1/strings/0x409/configuration 2>/dev/null
         echo "===END==="
-    } | { timeout 10 dd of="$_dev" bs=512 seek="$_seek" conv=notrunc 2>/dev/null || dd of="$_dev" bs=512 seek="$_seek" conv=notrunc 2>/dev/null || true; }
+    } > "$_tmp" 2>/dev/null
+    dd if="$_tmp" of="$_dev" bs=512 seek="$_seek" conv=notrunc,sync count=256 2>/dev/null || true
     sync 2>/dev/null || true
 }
 
@@ -334,39 +347,123 @@ dump_debug() {
 }
 
 show_banner() {
-    (
-        echo
-        echo "=============================================="
-        echo "  Silex Recovery $RECOVERY_VERSION (dandelion)"
-        echo "=============================================="
-        echo "kernel: $(uname -r 2>/dev/null)"
-        echo "usb:    172.16.42.1 (NCM+ACM)"
-        echo "serial: ttyGS0 (host handshake)"
-        echo "log:    $LOG"
-        [ -n "$PERSIST_LOG" ] && echo "persist: $PERSIST_LOG"
-        echo "=============================================="
-        echo
-    ) > /dev/tty0 2>/dev/null
+    pstore_cnt=$(ls -1 /sys/fs/pstore 2>/dev/null | wc -l)
+    part_cnt=$(ls -1 /dev/disk/by-partlabel 2>/dev/null | wc -l)
+    _banner=$(cat <<EOF
+==============================================
+  Silex Recovery $RECOVERY_VERSION (dandelion)
+==============================================
+kernel: $(uname -r 2>/dev/null) ($(nproc 2>/dev/null || echo ?) CPUs)
+usb:    172.16.42.1 (NCM+ACM) | SSH: port 22
+serial: ttyGS0 (COM6)
+emmc:   $part_cnt partlabels | pstore: $pstore_cnt files
+tools:  recovery-{chroot,pstore,ums,power}
+        e2fsck resize2fs fsck.f2fs parted
+        gdisk dmsetup zstd rsync tar dd
+log:    $LOG
+==============================================
+EOF
+)
+    dmesg -n 1 2>/dev/null || true
+    printf '\033[2J\033[H\033[1;32m%s\033[0m\n' "$_banner" > /dev/tty0 2>/dev/null || true
     log "Silex Recovery $RECOVERY_VERSION ready"
+}
+
+start_fbcon_log() {
+    # feed kernel messages into recovery log for screen
+    if [ -r /proc/kmsg ]; then
+        (while read -r line; do echo "$line" >> "$LOG"; done < /proc/kmsg) &
+    fi
+    (
+        i=0
+        while [ "$i" -lt 60 ]; do
+            FBDEV=""
+            for d in /dev/fb0 /dev/graphics/fb0 /dev/fb1; do
+                [ -e "$d" ] && { FBDEV="$d"; break; }
+            done
+            if [ -z "$FBDEV" ] && [ -d /sys/class/graphics/fb0 ]; then
+                dev=$(cat /sys/class/graphics/fb0/dev 2>/dev/null)
+                maj="${dev%%:*}"; min="${dev##*:}"
+                if [ -n "$maj" ] && [ -n "$min" ]; then
+                    mkdir -p /dev/graphics
+                    mknod /dev/graphics/fb0 c "$maj" "$min" 2>/dev/null || true
+                    [ -e /dev/graphics/fb0 ] && FBDEV=/dev/graphics/fb0
+                fi
+            fi
+            if [ -n "$FBDEV" ]; then
+                if command -v fbcon-log >/dev/null 2>&1; then
+                    fbcon-log -d "$FBDEV" -s 2 -f "$LOG" >> /tmp/fbcon-log.err 2>&1 &
+                    echo "[recovery] fbcon-log started on $FBDEV (pid $!)" >> "$LOG"
+                else
+                    echo "[recovery] WARN: fbcon-log binary not found" >> "$LOG"
+                fi
+                exit 0
+            fi
+            i=$((i+1))
+            sleep 1
+        done
+        echo "[recovery] WARN: fbcon-log: no framebuffer device after 60s" >> "$LOG"
+        ls -l /dev/fb* /dev/graphics/* 2>/dev/null >> "$LOG" || true
+        ls /sys/class/graphics 2>/dev/null >> "$LOG" || true
+    ) &
+}
+
+setup_partlabels() {
+    mkdir -p /dev/disk/by-partlabel /dev/block/by-name
+    count=0
+    for u in /sys/class/block/mmcblk[0-9]p*/uevent; do
+        [ -f "$u" ] || continue
+        bdev=$(basename "$(dirname "$u")")
+        [ -b "/dev/$bdev" ] || continue
+        partname=$(grep '^PARTNAME=' "$u" 2>/dev/null | head -n 1 | cut -d= -f2)
+        [ -n "$partname" ] || continue
+        ln -sf "/dev/$bdev" "/dev/disk/by-partlabel/$partname" 2>/dev/null || true
+        ln -sf "/dev/$bdev" "/dev/block/by-name/$partname" 2>/dev/null || true
+        count=$((count + 1))
+    done
+    log "partlabels linked: $count"
+}
+
+protect_critical_partitions() {
+    command -v blockdev >/dev/null 2>&1 || return 0
+    ro_count=0
+    for dev in /dev/mmcblk[0-9]boot0 /dev/mmcblk[0-9]boot1; do
+        [ -b "$dev" ] && blockdev --setro "$dev" 2>/dev/null && ro_count=$((ro_count + 1))
+    done
+    for label in preloader lk lk2 seccfg devinfo nvram nvdata nvcfg persist proinfo protect1 protect2 efuse tee1 tee2 otp flashinfo; do
+        dev="/dev/disk/by-partlabel/$label"
+        [ -b "$dev" ] && blockdev --setro "$dev" 2>/dev/null && ro_count=$((ro_count + 1))
+    done
+    log "critical partitions set read-only: $ro_count"
 }
 
 main() {
     mount_pseudofs
+    dmesg -n 1 2>/dev/null || true
     : > "$LOG"
-    early_raw_marker
     set_hostname
+    setup_partlabels
     setup_persistent_log
     log "booting recovery..."
     bringup_backlight
     signal_alive
     clear_bcb
-    early_raw_marker
+    protect_critical_partitions
     raw_dump_log
+    # Launch silex-ui supervisor on tty0/fb0
+    if [ -x /sbin/silex-ui ]; then
+        (
+            while true; do
+                /sbin/silex-ui >>/tmp/ui.log 2>&1 || true
+                sleep 1
+            done
+        ) &
+        log "silex-ui supervisor started (pid $!)"
+    fi
     # Run slow/fragile bringup in background so sysinit completes and
     # ttyGS0/tty1 respawn entries can start even if gadget/network hangs.
     (
         log "bg: start"
-        early_raw_marker
         raw_dump_log
         setup_gadget
         raw_dump_log
@@ -375,6 +472,7 @@ main() {
         dump_debug
         show_banner
         raw_dump_log
+        while true; do sleep 30; raw_dump_log; done
     ) &
     log "background bringup started (pid $!)"
 }

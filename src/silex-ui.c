@@ -948,6 +948,24 @@ static void init_inputs(int epfd) {
     }
 }
 
+#define SCREEN_IDLE_TIMEOUT 60
+static int g_sleeping = 0;
+static int g_idle_sec = 0;
+
+static void set_screen_sleep(int sleep_on) {
+    if (sleep_on == g_sleeping) return;
+    g_sleeping = sleep_on;
+    if (sleep_on) {
+        fill_rect(0, 0, g_fb.w, g_fb.h, 0xff000000U);
+        fb_present();
+        ioctl(g_fb.fd, FBIOBLANK, FB_BLANK_POWERDOWN);
+    } else {
+        g_idle_sec = 0;
+        ioctl(g_fb.fd, FBIOBLANK, FB_BLANK_UNBLANK);
+        render_ui();
+    }
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     signal(SIGCHLD, SIG_IGN);
@@ -980,7 +998,14 @@ int main(void) {
                 ssize_t r = read(tfd, &exp, sizeof(exp));
                 (void)r;
                 init_inputs(epfd);
-                if (g_view == VIEW_HOME || g_view == VIEW_TERM) need_redraw = 1;
+                if (!g_sleeping) {
+                    g_idle_sec++;
+                    if (g_idle_sec >= SCREEN_IDLE_TIMEOUT) {
+                        set_screen_sleep(1);
+                    } else if (g_view == VIEW_HOME || g_view == VIEW_TERM) {
+                        need_redraw = 1;
+                    }
+                }
             } else if (fd == g_term.master_fd) {
                 char buf[4096];
                 ssize_t r;
@@ -1004,6 +1029,11 @@ int main(void) {
                 int cnt = (r > 0) ? (int)(r / sizeof(ie[0])) : 0;
                 for (int j = 0; j < cnt; j++) {
                     if (ie[j].type == EV_KEY && ie[j].code != BTN_TOUCH) {
+                        g_idle_sec = 0;
+                        if (g_sleeping) {
+                            if (ie[j].value == 1) set_screen_sleep(0);
+                            continue;
+                        }
                         handle_key(ie[j].code, ie[j].value, epfd);
                         need_redraw = 1;
                     } else if (d->is_touch) {
@@ -1012,16 +1042,20 @@ int main(void) {
                         else if (ie[j].type == EV_ABS && ie[j].code == ABS_MT_POSITION_Y)
                             d->cur_y = (ie[j].value - d->min_y) * g_fb.h / (d->max_y - d->min_y);
                         else if (ie[j].type == EV_ABS && ie[j].code == ABS_MT_TRACKING_ID) {
+                            g_idle_sec = 0;
                             if (ie[j].value >= 0) d->touching = 1;
                             else if (d->touching) {
                                 d->touching = 0;
+                                if (g_sleeping) { set_screen_sleep(0); continue; }
                                 handle_tap(d->cur_x, d->cur_y, epfd);
                                 need_redraw = 1;
                             }
                         } else if (ie[j].type == EV_KEY && ie[j].code == BTN_TOUCH) {
+                            g_idle_sec = 0;
                             if (ie[j].value == 1) d->touching = 1;
                             else if (ie[j].value == 0 && d->touching) {
                                 d->touching = 0;
+                                if (g_sleeping) { set_screen_sleep(0); continue; }
                                 handle_tap(d->cur_x, d->cur_y, epfd);
                                 need_redraw = 1;
                             }
@@ -1030,7 +1064,7 @@ int main(void) {
                 }
             }
         }
-        if (need_redraw) render_ui();
+        if (need_redraw && !g_sleeping) render_ui();
     }
     return 0;
 }

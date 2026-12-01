@@ -1,43 +1,48 @@
-# silex-linux-recovery
+# Silex Linux Recovery
 
-Redmi 9A (dandelion / MT6762G, A-only) 的 recovery 工作区。目标：基于 TWRP 4.19 内核可观测基线，推进 7.1 mainline kernel + Alpine 3.24.4 minimal rescue ramdisk 的可启动 recovery。
+Redmi 9A (`dandelion` / MT6762G, A-only) 的原生 Linux 救砖 Recovery，基于 **主线 Linux 7.1 (`mt6765+`)** 与 **Alpine Linux 3.24.4** 最小救援 rootfs 构建，面向手机 Linux（Ubuntu / Alpine / postmarketOS）日常维护与救砖。
 
-## 当前状态（2026-11-29）
+## 当前版本：`v0.1.0-alpha` (Pre-release)
 
-- **4.19 可观测基线（可用）**：`dist/recovery-twrpkernel-ourd-fblog.img`  
-  SHA256 `4865145bfa84ea150ec55377a5a5bbc9acda799ae30052571e3b44083c7f39b2`  
-  TWRP 4.19 kernel + Alpine ramdisk + keep TWRP dtbo。fbcon-log + COM6(ttyGS0 ACM) 已验证。
-- **7.1 最佳可观测进度（未完成）**：`dist/recovery-7.1-twrpdtb-gicfix-spifix-ipv6off.img`  
-  SHA256 `cf004bcb991a284cd7c02dd336aebe73a52494f76d34a3044b6b0f984d4c9b5e`  
-  可进入内核并输出 simplefb 日志，到 `random: crng init done` (~12s) 后 SMP 跨核死锁（`crng_set_ready -> kick_all_cpus_sync -> smp_call_function_many`），无用户态/COM6。详见 `notes/7.1-recovery-investigation.md`、`knowledge/failures.md`。
+### 主要功能
+- **主线 7.1 精简内核**：8 核 SMP、硬件看门狗（`mtk-wdt`）、`pstore/ramoops` 崩溃日志持久化；已关闭未使用的 DRM/GPU、音频、摄像头、WiFi/BT、MT6370 等驱动与 DTB 节点。
+- **原生图形界面（`silex-ui`）**：
+  - 基于 `simplefb`（`/dev/fb0`）与 Terminus `16x32` 点阵字体。
+  - 支持 `fts_ts` 触控与 `mt6779-keypad` / `mtk-pmic-keys` 物理按键。
+  - 顶栏显示实时时间（`HH:MM:SS`，`CST-8`）与 `adc-battery` 电量百分比。
+  - 60 秒无操作自动息屏并通过 `/dev/gpiochip0`（GPIO 154）关闭背光，触控或按键唤醒。
+  - 内置 PTY 终端（iOS 布局 + PC 扩展行软键盘，支持退格与 CSI 光标控制）及背景暗化重启弹窗。
+- **USB 维护通道（`NCM + ACM`）**：
+  - USB 网卡（`usb0`）：`172.16.42.1/24`，`dropbear` SSH 监听 `22` 端口。
+  - USB 串口（`ttyGS0`）：插线即可获取 root shell。
+- **分区保护与救砖工具箱**：
+  - 自动生成全部 43 个 `/dev/disk/by-partlabel/*` 符号链接并识别 microSD（`mmcblk1p1`）。
+  - 开机自动清理 `para` BCB 标志防止重启死循环，并将 `preloader`/`lk`/`nvram`/`nvdata`/`persist` 等 17 个关键底层分区设为只读（`blockdev --setro`）。
+  - 集成 `e2fsprogs`、`f2fs-tools`、`parted`、`gdisk`、`dmsetup`/`lvm2`、`zstd`、`rsync`、`tar`、`dd`，并提供 `tools`（别名 `help`/`?`）、`recovery-chroot`、`recovery-pstore`、`recovery-ums`。
 
-## 目录
+### 已知问题
+- UI 重启菜单中的 **`Bootloader`** 与 **`Power Off`** 目前仍会重启进入主系统（待后续版本修复；如需进 Fastboot 可通过 SSH/串口向 `/dev/disk/by-partlabel/para` 写入 `bootonce-bootloader` 后执行 `reboot -f`，或使用物理按键组合）。
 
-- `rootfs-alpine/` - Alpine 3.24.4 最小救援 rootfs（来源：`silex-linux-dandelion/archive/wsl-archive/rootfs-alpine`，WSL `cp -a` 保留 symlink）。
-- `kernel/` - 内核配置/补丁/DTS/模块引用。
-  - `kernel/linux` - **symlink** -> `/home/a12bbb/AI_Project/Redmi_9A/silex-linux-dandelion/kernel/linux`（Linux 7.1.0, `bfea4e25f`，WSL 路径）。
-  - `kernel/configs/recovery-7.1.config` - 7.1 recovery 配置（注意：WSL 构建缓存曾临时关闭 IPv6，发布前需同步）。
-  - `kernel/dts/` - DTB 实验文件（r96/twrp-base 派生）。
-- `overlay/` - ramdisk overlay（init/rcS/fbcon-log 等）。
-- `scripts/` - 构建、打包、AVB、诊断脚本。
-- `dist/` - 构建产物（bootimg、initramfs、dtb、日志）。
-- `notes/` - 调查记录。
-- `knowledge/failures.md` - 失败实验记录。
-- `docs/BUILD.md` - 构建说明。
+## 仓库结构
 
-## 构建
+- `src/` - 原生 C 源码（`silex-ui.c`、`font_ter16x32.h`、`silex-adbd.c`）
+- `kernel/configs/recovery-7.1.config` - 精简后的 7.1 Recovery 内核配置
+- `kernel/dts/dandelion-recovery.dts` - Recovery 专用设备树源码（基于 `silex-linux-dandelion` 稳定 DTB 派生，保留 `simplefb` 并禁用未使用外设）
+- `overlay/` - initramfs 覆盖层（`/etc/init.d/rcS`、`silex-ui`、触控固件、救援脚本）
+- `rootfs-alpine/` - Alpine 3.24.4 最小救援 rootfs（含 `e2fsprogs`/`f2fs-tools`/`parted`/`gdisk`/`lvm2`/`zstd`/`rsync`）
+- `scripts/` - 构建、打包（`pack_boot_mainline.py`）与 AVB 签名脚本（`avbtool.py`）
+- `docs/BUILD.md` - 完整构建与刷入说明
 
-在 WSL/Linux 环境执行，见 `docs/BUILD.md`。构建脚本：`scripts/build-recovery.sh`。产物输出到 `dist/`。
+## 快速刷入
 
-## 默认 recovery 访问信息（用户态启动后）
+从 [Releases](https://github.com/plmzaq2112/silex-linux-recovery/releases) 下载 `recovery.img`：
 
-- USB 网络 (NCM+ACM gadget): host DHCP from `172.16.42.1`, SSH `172.16.42.1:22`
-- Serial: `ttyGS0` (COM6 on Windows host, 取决于 gadget 枚举)
-- 默认凭据：`root / recovery`（真实使用请改密码或用 SSH key）
-- SSH keys: `overlay/root/.ssh/authorized_keys`
+```bash
+fastboot flash recovery recovery.img
+fastboot reboot recovery
+```
 
-## 安全/边界
+## 默认访问信息
 
-- 刷机、分区写入、Bootloader 操作需要人工显式批准。
-- `fastboot boot` 当前用户环境不可用；常规流程为 flash recovery 后进入 recovery 模式。
-- 不在仓库中写入凭据/密钥（测试签名 key 仅用于 AVB testkey）。
+- **SSH**：`ssh root@172.16.42.1`（默认密码 `recovery`，建议通过 `overlay/root/.ssh/authorized_keys` 替换为公钥）
+- **串口**：`ttyGS0`（Windows 上通常枚举为 `COM6`）

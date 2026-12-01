@@ -1,8 +1,10 @@
-# Build outputs
+# Build outputs & base images
 /dist/
 /out/
 /build/
 /.tmp/
+*.img
+*.img.sha256
 /recovery.img
 /recovery.img.sha256
 

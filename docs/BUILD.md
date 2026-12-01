@@ -1,52 +1,74 @@
-# Recovery Build
+# 构建说明 (Build Guide)
 
-## Prerequisites (WSL/Ubuntu)
-
-- `aarch64-linux-gnu-gcc`, `make`, `python3`, `cpio`, `gzip`, `dtc`, `bc`, `flex`, `bison`
-- Kernel source symlink: `kernel/linux` -> dandelion kernel 7.1 tree (WSL path)
-
-## Build (standard)
+## 环境要求 (WSL / Ubuntu)
 
 ```bash
-# from WSL
-cd /mnt/c/Users/31806/Documents/AI_Project/Redmi_9A/silex-linux-recovery
-bash scripts/build-recovery.sh
+sudo apt install gcc-aarch64-linux-gnu make python3 cpio gzip device-tree-compiler bc flex bison
 ```
 
-Outputs in `dist/`:
-- `initramfs-recovery.cpio.gz`
-- `recovery.img`
-- `recovery.img.sha256`
-- `build.log` (if redirected)
+还需要本地准备：
+1. **主线 7.1 内核源码**：将 `silex-linux-dandelion` 的 Linux 7.1 内核树链接到 `kernel/linux`。
+2. **Android Boot Header 基准镜像**：本地放置一份 `twrp-3.7.1_12-0-blossom.img`（仅用于提取 boot header v2 地址参数，**不纳入 Git 仓库**）。
 
-## Packing / AVB
+## 1. 编译精简内核与设备树
 
-- Bootimg v2 packer: `scripts/pack_boot_mainline.py`
-- AVB: `scripts/avbtool.py` + `scripts/keys/testkey_rsa4096.pem` (SHA256_RSA4096, rollback_index 1, partition_size 67108864)
-- Keep recovery_dtbo by default; `SKIP_RECOVERY_DTBO=1` only for controlled experiments.
+```bash
+BUILD_DIR="$HOME/.cache/silex-recovery-build"
+mkdir -p "$BUILD_DIR"
+cp kernel/configs/recovery-7.1.config "$BUILD_DIR/.config"
+make -C kernel/linux O="$BUILD_DIR" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+make -C kernel/linux O="$BUILD_DIR" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" Image.gz
 
-## 7.1 Build Notes (FACT)
+dtc -I dts -O dtb -o kernel/dts/dandelion-recovery.dtb kernel/dts/dandelion-recovery.dts
+```
 
-- WSL build cache used during investigation: `/home/a12bbb/.cache/silex-recovery-build`
-- `CONFIG_IPV6` was temporarily disabled **in build cache only** for F-008 diagnosis. `kernel/configs/recovery-7.1.config` in repo still has IPv6 enabled. Sync before release/commit of config.
-- `kernel/dts/twrp-base-simplefb-wdtfix-nopmu-gic.dtb` is the current best 7.1 DTB (TWRP base + simplefb + wdtfix + nopmu + GIC5/SPI/cpufreq fixes).
+## 2. 编译 `silex-ui`
 
-## Key Images
+```bash
+aarch64-linux-gnu-gcc -static -O2 -Wall -Wextra -o overlay/sbin/silex-ui src/silex-ui.c -lutil
+aarch64-linux-gnu-strip overlay/sbin/silex-ui
+```
 
-| Image | Status | SHA256 |
-|---|---|---|
-| `dist/recovery-twrpkernel-ourd-fblog.img` | 4.19 observable baseline, COM6 verified | `4865145bfa84ea150ec55377a5a5bbc9acda799ae30052571e3b44083c7f39b2` |
-| `dist/recovery-7.1-twrpdtb-gicfix-spifix-ipv6off.img` | 7.1 kernel boots, SMP stall at crng init | `cf004bcb991a284cd7c02dd336aebe73a52494f76d34a3044b6b0f984d4c9b5e` |
+## 3. 打包 initramfs 与 `recovery.img`
 
-## Default recovery access (after userspace boot)
+注意：使用 `dandelion-recovery.dtb` 时必须设置 `SKIP_RECOVERY_DTBO=1`（`recovery_dtbo=0`），避免 LK 叠加旧版 vendor dtbo 导致启动失败。
 
-- USB network (NCM+ACM gadget): host gets DHCP from `172.16.42.1`, SSH on `172.16.42.1:22`
-- Serial: `ttyGS0` (COM6 on Windows)
-- Default credentials: `root / recovery` (**change or replace with SSH key for real use**)
-- SSH authorized keys: `overlay/root/.ssh/authorized_keys`
+```bash
+STAGING=$(mktemp -d)
+cp -a rootfs-alpine/. "$STAGING/"
+mkdir -p "$STAGING"/{proc,sys,dev,run,tmp,mnt/system,mnt/data,mnt/cache,mnt/super,etc/recovery}
+cp -a overlay/. "$STAGING/"
+[ -e "$STAGING/init" ] || ln -sf /sbin/init "$STAGING/init"
+chmod 0755 "$STAGING/init" "$STAGING/etc/init.d/rcS" "$STAGING"/sbin/silex-* "$STAGING"/usr/local/sbin/* "$STAGING"/usr/local/bin/* 2>/dev/null || true
+(cd "$STAGING" && find . -print0 | sort -z | cpio --null -o --format=newc 2>/dev/null | gzip -9 > "$OLDPWD/dist/initramfs-recovery.cpio.gz")
+rm -rf "$STAGING"
 
-## Flash
+CMDLINE='bootopt=64S3,32N2,64N2 kpti=off loglevel=3 console=tty0 fbcon=font:TER16x32 clk_ignore_unused regulator_ignore_unused pd_ignore_unused ramoops.mem_address=0x47c90000 ramoops.mem_size=0xe0000 ramoops.console_size=0x40000 ramoops.pmsg_size=0x10000'
+SKIP_RECOVERY_DTBO=1 python3 scripts/pack_boot_mainline.py \
+    twrp-3.7.1_12-0-blossom.img \
+    dist/recovery.img \
+    "$BUILD_DIR/arch/arm64/boot/Image.gz" \
+    dist/initramfs-recovery.cpio.gz \
+    kernel/dts/dandelion-recovery.dtb \
+    "$CMDLINE"
 
-**Requires explicit human approval before any flash/partition write.**
+python3 scripts/avbtool.py add_hash_footer \
+    --image dist/recovery.img \
+    --partition_name recovery \
+    --partition_size 67108864 \
+    --algorithm SHA256_RSA4096 \
+    --rollback_index 1 \
+    --prop com.android.build.boot.os_version:99.87.36 \
+    --prop com.android.build.boot.security_patch:2127-12-31 \
+    --prop com.android.build.recovery.fingerprint:Redmi/twrp_blossom/blossom:99.87.36/SP2A.220405.004/1:eng/test-keys \
+    --key scripts/keys/testkey_rsa4096.pem
 
-Target: `recovery` partition (64MiB). Verify partition on device before flashing. User reported `fastboot boot` unavailable; normal flow is flash + boot into recovery mode.
+sha256sum dist/recovery.img | tee dist/recovery.img.sha256
+```
+
+## 4. 刷入
+
+```bash
+fastboot flash recovery dist/recovery.img
+fastboot reboot recovery
+```

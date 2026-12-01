@@ -2,10 +2,10 @@
 
 Redmi 9A (`dandelion` / MT6762G, A-only) 的原生 Linux 救砖 Recovery，基于 **主线 Linux 7.1 (`mt6765+`)** 与 **Alpine Linux 3.24.4** 最小救援 rootfs 构建，面向手机 Linux（Ubuntu / Alpine / postmarketOS）日常维护与救砖。
 
-## 当前版本：`v0.1.0-alpha` (Pre-release)
+## 当前版本：`v0.1.1`
 
 ### 主要功能
-- **主线 7.1 精简内核**：8 核 SMP、硬件看门狗（`mtk-wdt`）、`pstore/ramoops` 崩溃日志持久化；已关闭未使用的 DRM/GPU、音频、摄像头、WiFi/BT、MT6370 等驱动与 DTB 节点。
+- **主线 7.1 精简内核（`7.1.0-dandelion-recovery-a12bbb`）**：8 核 SMP、硬件看门狗（`mtk-wdt`）、`syscon-reboot-mode`（支持重启到 Fastboot / Recovery）、MT6357 PMIC `RTC_BBPU` 硬件断电关机、`pstore/ramoops` 崩溃日志持久化；已关闭未使用的 DRM/GPU、音频、摄像头、WiFi/BT、MT6370 等驱动与 DTB 节点。
 - **原生图形界面（`silex-ui`）**：
   - 基于 `simplefb`（`/dev/fb0`）与 Terminus `16x32` 点阵字体。
   - 支持 `fts_ts` 触控与 `mt6779-keypad` / `mtk-pmic-keys` 物理按键。
@@ -20,8 +20,8 @@ Redmi 9A (`dandelion` / MT6762G, A-only) 的原生 Linux 救砖 Recovery，基�
   - 开机自动清理 `para` BCB 标志防止重启死循环，并将 `preloader`/`lk`/`nvram`/`nvdata`/`persist` 等 17 个关键底层分区设为只读（`blockdev --setro`）。
   - 集成 `e2fsprogs`、`f2fs-tools`、`parted`、`gdisk`、`dmsetup`/`lvm2`、`zstd`、`rsync`、`tar`、`dd`，并提供 `tools`（别名 `help`/`?`）、`recovery-chroot`、`recovery-pstore`、`recovery-ums`。
 
-### 已知问题
-- UI 重启菜单中的 **`Bootloader`** 与 **`Power Off`** 目前仍会重启进入主系统（待后续版本修复；如需进 Fastboot 可通过 SSH/串口向 `/dev/disk/by-partlabel/para` 写入 `bootonce-bootloader` 后执行 `reboot -f`，或使用物理按键组合）。
+### 注意事项
+- 关机后如插入 USB 数据线/充电器，MT6357 PMIC 检测到 5V 供电会自动拉起开机（硬件特性）。
 
 ## 仓库结构
 

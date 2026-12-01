@@ -822,10 +822,19 @@
 		};
 
 		reset-controller@10007000 {
-			compatible = "mediatek,mt6765-wdt", "mediatek,mt6589-wdt";
+			compatible = "mediatek,mt6765-wdt", "mediatek,mt6589-wdt", "syscon", "simple-mfd";
 			reg = <0x00 0x10007000 0x00 0x100>;
 			interrupts = <0x00 0x8b 0x08>;
 			phandle = <0x73>;
+
+			reboot-mode {
+				compatible = "syscon-reboot-mode";
+				offset = <0x24>;
+				mask = <0x0f>;
+				mode-charger = <0x01>;
+				mode-recovery = <0x02>;
+				mode-bootloader = <0x03>;
+			};
 		};
 
 		clock-controller@1000c000 {

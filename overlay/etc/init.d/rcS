@@ -6,7 +6,7 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 TZ='CST-8'
 export PATH TZ
 
-RECOVERY_VERSION="0.1.0-dev"
+RECOVERY_VERSION="0.1.1"
 LOG=/tmp/recovery.log
 PERSIST_LOG=""
 

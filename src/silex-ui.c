@@ -3,11 +3,14 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/fb.h>
+#include <linux/fs.h>
 #include <linux/gpio.h>
 #include <linux/input.h>
 #include <linux/kd.h>
+#include <linux/reboot.h>
 #include <pty.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,6 +19,7 @@
 #include <sys/ioctl.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/timerfd.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
@@ -735,6 +739,21 @@ static void render_ui(void) {
     fb_present();
 }
 
+static void ui_plog(const char *fmt, ...) {
+    FILE *f = fopen("/mnt/data/.silex-recovery/boot.log", "a");
+    if (!f) f = fopen("/tmp/ui.log", "a");
+    if (!f) return;
+    va_list ap;
+    va_start(ap, fmt);
+    fprintf(f, "[silex-ui] ");
+    vfprintf(f, fmt, ap);
+    fprintf(f, "\n");
+    va_end(ap);
+    fflush(f);
+    fsync(fileno(f));
+    fclose(f);
+}
+
 static int write_bcb_label(const char *bcb) {
     const char *paths[] = {
         "/dev/disk/by-partlabel/para",
@@ -770,14 +789,28 @@ static int write_bcb_label(const char *bcb) {
             }
         }
     }
-    if (!dev_path[0]) return -1;
-    int fd = open(dev_path, O_WRONLY);
-    if (fd < 0) return -1;
-    char buf[64] = {0};
+    if (!dev_path[0]) {
+        ui_plog("write_bcb(%s): no para/misc device found", bcb);
+        return -1;
+    }
+    int fd = open(dev_path, O_RDWR | O_SYNC);
+    if (fd < 0) {
+        ui_plog("write_bcb(%s): open(%s) failed errno=%d", bcb, dev_path, errno);
+        return -1;
+    }
+    char buf[512] = {0};
     snprintf(buf, sizeof(buf), "%s", bcb);
     ssize_t w = write(fd, buf, sizeof(buf));
+    int werr = errno;
     fsync(fd);
+    ioctl(fd, BLKFLSBUF, 0);
+    char check[32] = {0};
+    lseek(fd, 0, SEEK_SET);
+    ssize_t r = read(fd, check, sizeof(check) - 1);
+    (void)r;
     close(fd);
+    sync();
+    ui_plog("write_bcb(%s): dev=%s w=%zd errno=%d readback='%.24s'", bcb, dev_path, w, werr, check);
     return (w == (ssize_t)sizeof(buf)) ? 0 : -1;
 }
 
@@ -791,6 +824,8 @@ static void do_power_action(int idx) {
     else if (idx == 4) { is_poweroff = 1; msg = "Powering off..."; }
     else return;
 
+    ui_plog("do_power_action: idx=%d bcb=%s poweroff=%d", idx, bcb ? bcb : "none", is_poweroff);
+
     /* Keep KD_GRAPHICS active so tty0 green kernel/init text never flashes back */
     fill_rect(0, 0, g_fb.w, g_fb.h, C_BG);
     draw_text_center(0, g_fb.h / 2 - 40, g_fb.w, 80, msg, 1, C_TEXT);
@@ -803,6 +838,14 @@ static void do_power_action(int idx) {
     if (is_poweroff) {
         execl("/sbin/poweroff", "poweroff", "-f", NULL);
         reboot(RB_POWER_OFF);
+    } else if (idx == 2) {
+        syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2,
+                LINUX_REBOOT_CMD_RESTART2, "bootloader");
+        execl("/sbin/reboot", "reboot", "-f", NULL);
+    } else if (idx == 1) {
+        syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2,
+                LINUX_REBOOT_CMD_RESTART2, "recovery");
+        execl("/sbin/reboot", "reboot", "-f", NULL);
     } else {
         execl("/sbin/reboot", "reboot", "-f", NULL);
         reboot(RB_AUTOBOOT);

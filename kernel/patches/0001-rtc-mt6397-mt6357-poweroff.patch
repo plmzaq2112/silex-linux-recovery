@@ -1,0 +1,42 @@
+diff --git a/drivers/rtc/rtc-mt6397.c b/drivers/rtc/rtc-mt6397.c
+index 692c00ff5..d3a75e164 100644
+--- a/drivers/rtc/rtc-mt6397.c
++++ b/drivers/rtc/rtc-mt6397.c
+@@ -12,6 +12,8 @@
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
+ #include <linux/regmap.h>
++#include <linux/delay.h>
++#include <linux/reboot.h>
+ #include <linux/rtc.h>
+ #include <linux/mfd/mt6397/rtc.h>
+ #include <linux/mod_devicetable.h>
+@@ -244,6 +246,16 @@ static const struct rtc_class_ops mtk_rtc_ops = {
+ 	.set_alarm  = mtk_rtc_set_alarm,
+ };
+ 
++static int mtk_rtc_do_pwroff(struct sys_off_data *data)
++{
++	struct mt6397_rtc *rtc = data->cb_data;
++
++	regmap_write(rtc->regmap, rtc->addr_base + RTC_BBPU, RTC_BBPU_KEY);
++	mtk_rtc_write_trigger(rtc);
++	mdelay(1000);
++	return NOTIFY_DONE;
++}
++
+ static int mtk_rtc_probe(struct platform_device *pdev)
+ {
+ 	struct resource *res;
+@@ -294,6 +306,11 @@ static int mtk_rtc_probe(struct platform_device *pdev)
+ 	rtc->rtc_dev->start_secs = mktime64(1968, 1, 2, 0, 0, 0);
+ 	rtc->rtc_dev->set_start_time = true;
+ 
++	if (of_device_is_compatible(pdev->dev.of_node, "mediatek,mt6357-rtc"))
++		devm_register_sys_off_handler(&pdev->dev, SYS_OFF_MODE_POWER_OFF,
++					      SYS_OFF_PRIO_FIRMWARE + 1,
++					      mtk_rtc_do_pwroff, rtc);
++
+ 	return devm_rtc_register_device(rtc->rtc_dev);
+ }
+ 

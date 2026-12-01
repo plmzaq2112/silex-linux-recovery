@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/fb.h>
+#include <linux/gpio.h>
 #include <linux/input.h>
 #include <linux/kd.h>
 #include <pty.h>
@@ -951,6 +952,31 @@ static void init_inputs(int epfd) {
 #define SCREEN_IDLE_TIMEOUT 60
 static int g_sleeping = 0;
 static int g_idle_sec = 0;
+static int g_bl_fd = -1;
+
+static void set_backlight_gpio(int on) {
+    if (g_bl_fd < 0) {
+        int cfd = open("/dev/gpiochip0", O_RDONLY);
+        if (cfd >= 0) {
+            struct gpiohandle_request req;
+            memset(&req, 0, sizeof(req));
+            req.lineoffsets[0] = 154;
+            req.flags = GPIOHANDLE_REQUEST_OUTPUT;
+            req.default_values[0] = on ? 1 : 0;
+            req.lines = 1;
+            snprintf(req.consumer_label, sizeof(req.consumer_label), "silex-bl");
+            if (ioctl(cfd, GPIO_GET_LINEHANDLE_IOCTL, &req) == 0)
+                g_bl_fd = req.fd;
+            close(cfd);
+        }
+    }
+    if (g_bl_fd >= 0) {
+        struct gpiohandle_data data;
+        memset(&data, 0, sizeof(data));
+        data.values[0] = on ? 1 : 0;
+        ioctl(g_bl_fd, GPIOHANDLE_SET_LINE_VALUES_IOCTL, &data);
+    }
+}
 
 static void set_screen_sleep(int sleep_on) {
     if (sleep_on == g_sleeping) return;
@@ -958,10 +984,12 @@ static void set_screen_sleep(int sleep_on) {
     if (sleep_on) {
         fill_rect(0, 0, g_fb.w, g_fb.h, 0xff000000U);
         fb_present();
+        set_backlight_gpio(0);
         ioctl(g_fb.fd, FBIOBLANK, FB_BLANK_POWERDOWN);
     } else {
         g_idle_sec = 0;
         ioctl(g_fb.fd, FBIOBLANK, FB_BLANK_UNBLANK);
+        set_backlight_gpio(1);
         render_ui();
     }
 }

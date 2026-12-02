@@ -1,0 +1,21 @@
+#!/bin/sh
+# Silex Recovery CLI flasher for TWRP / Silex flashable .zip packages
+set -eu
+
+ZIP="${1:-}"
+if [ -z "$ZIP" ] || [ ! -f "$ZIP" ]; then
+    echo "Usage: silex-flash <package.zip>"
+    echo "Example: silex-flash /mnt/sd/silex-os-dandelion.zip"
+    exit 1
+fi
+
+TMP="/tmp/silex-upd-$$"
+mkdir -p "$TMP"
+trap 'rm -rf "$TMP"' EXIT
+
+unzip -oq "$ZIP" META-INF/com/google/android/update-binary -d "$TMP" || {
+    echo "ERROR: not a valid flashable zip (missing update-binary)"
+    exit 1
+}
+chmod 0755 "$TMP/META-INF/com/google/android/update-binary"
+exec "$TMP/META-INF/com/google/android/update-binary" 3 1 "$ZIP"

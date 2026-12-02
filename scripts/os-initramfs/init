@@ -1,0 +1,136 @@
+#!/bin/sh
+# Silex OS initramfs /init
+# Architecture: super (ext4: rootfs.sqsh + modules.sqsh + firmware.sqsh + swapfile)
+#               + userdata (ext4: OverlayFS upper/work + /home + /root)
+# Fallback: if /mnt/super/rootfs.sqsh is absent, boots userdata directly.
+
+export PATH=/sbin:/bin:/usr/sbin:/usr/bin
+
+log() { echo "[silex-init] $*" > /dev/kmsg 2>/dev/null; echo "[silex-init] $*"; }
+
+rescue_shell() {
+    log "RESCUE SHELL: $*"
+    if [ -c /dev/ttyGS0 ]; then
+        exec /bin/sh </dev/ttyGS0 >/dev/ttyGS0 2>&1
+    fi
+    exec /bin/sh
+}
+
+find_part_by_label() {
+    label="$1"
+    for u in /sys/class/block/mmcblk[0-9]p*/uevent; do
+        [ -f "$u" ] || continue
+        pn=$(grep '^PARTNAME=' "$u" 2>/dev/null | head -n 1 | cut -d= -f2)
+        if [ "$pn" = "$label" ]; then
+            echo "/dev/$(basename "$(dirname "$u")")"
+            return 0
+        fi
+    done
+    return 1
+}
+
+setup_early_usb() {
+    [ -d /sys/kernel/config/usb_gadget ] || return 0
+    G=/sys/kernel/config/usb_gadget/silex
+    [ -d "$G" ] && return 0
+    mkdir -p "$G/strings/0x409" "$G/configs/c.1/strings/0x409" \
+             "$G/functions/ncm.usb0" "$G/functions/acm.usb0" 2>/dev/null || return 0
+    echo 0x1d6b > "$G/idVendor"
+    echo 0x0104 > "$G/idProduct"
+    echo "Silex" > "$G/strings/0x409/manufacturer"
+    echo "Silex OS Early" > "$G/strings/0x409/product"
+    echo "dandelion" > "$G/strings/0x409/serialnumber"
+    echo "NCM+ACM" > "$G/configs/c.1/strings/0x409/configuration"
+    ln -sf "$G/functions/ncm.usb0" "$G/configs/c.1/" 2>/dev/null || true
+    ln -sf "$G/functions/acm.usb0" "$G/configs/c.1/" 2>/dev/null || true
+    udc=""
+    k=0
+    while [ $k -lt 25 ]; do
+        udc=$(ls /sys/class/udc 2>/dev/null | head -n 1)
+        [ -n "$udc" ] && break
+        sleep 0.2
+        k=$((k + 1))
+    done
+    [ -n "$udc" ] && echo "$udc" > "$G/UDC" 2>/dev/null || true
+    ip link set usb0 up 2>/dev/null || true
+    ip addr add 172.16.42.1/24 dev usb0 2>/dev/null || true
+    ip addr add 169.254.12.1/16 dev usb0 2>/dev/null || true
+}
+
+# 1. Pseudofs
+mkdir -p /proc /sys /dev /mnt/super /mnt/userdata /mnt/lower /newroot
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+mount -t configfs none /sys/kernel/config 2>/dev/null || true
+
+# 2. Early USB gadget (blind-rescue channel)
+setup_early_usb
+
+# 3. Wait for eMMC partitions
+SUPER_DEV=""
+DATA_DEV=""
+i=0
+while [ $i -lt 50 ]; do
+    [ -z "$SUPER_DEV" ] && SUPER_DEV=$(find_part_by_label super || true)
+    [ -z "$DATA_DEV" ] && DATA_DEV=$(find_part_by_label userdata || true)
+    [ -n "$SUPER_DEV" ] && [ -n "$DATA_DEV" ] && break
+    sleep 0.2
+    i=$((i + 1))
+done
+log "partitions: super=${SUPER_DEV:-none} userdata=${DATA_DEV:-none}"
+[ -n "$DATA_DEV" ] || rescue_shell "userdata partition not found"
+
+# 4. Mount userdata & super (ext4)
+mount -t ext4 -o rw,noatime "$DATA_DEV" /mnt/userdata || rescue_shell "mount userdata failed"
+
+if [ -n "$SUPER_DEV" ] && mount -t ext4 -o rw,noatime "$SUPER_DEV" /mnt/super 2>/dev/null && [ -f /mnt/super/rootfs.sqsh ]; then
+    log "boot mode: SquashFS + OverlayFS"
+    mount -t squashfs -o ro,loop /mnt/super/rootfs.sqsh /mnt/lower || rescue_shell "mount rootfs.sqsh failed"
+
+    mkdir -p /mnt/userdata/overlay/upper /mnt/userdata/overlay/work /mnt/userdata/home /mnt/userdata/root
+    mount -t overlay overlay \
+        -o lowerdir=/mnt/lower,upperdir=/mnt/userdata/overlay/upper,workdir=/mnt/userdata/overlay/work \
+        /newroot || rescue_shell "mount overlay failed"
+
+    # Decoupled modules & firmware
+    if [ -f /mnt/super/modules.sqsh ]; then
+        mkdir -p /newroot/lib/modules
+        mount -t squashfs -o ro,loop /mnt/super/modules.sqsh /newroot/lib/modules || log "WARN: modules.sqsh mount failed"
+    fi
+    if [ -f /mnt/super/firmware.sqsh ]; then
+        mkdir -p /newroot/lib/firmware
+        mount -t squashfs -o ro,loop /mnt/super/firmware.sqsh /newroot/lib/firmware || log "WARN: firmware.sqsh mount failed"
+    fi
+
+    # Persistent /home and /root on userdata
+    mkdir -p /newroot/home /newroot/root /newroot/mnt/super /newroot/mnt/userdata
+    mount --bind /mnt/userdata/home /newroot/home 2>/dev/null || true
+    mount --bind /mnt/userdata/root /newroot/root 2>/dev/null || true
+
+    # Hand over super & userdata mounts into newroot
+    mount --move /mnt/super /newroot/mnt/super
+    mount --move /mnt/userdata /newroot/mnt/userdata
+
+    # 2 GiB zram (high priority) + 2 GiB swapfile fallback on super
+    if [ -b /dev/zram0 ] && [ -w /sys/block/zram0/disksize ]; then
+        echo zstd > /sys/block/zram0/comp_algorithm 2>/dev/null || true
+        echo 2147483648 > /sys/block/zram0/disksize 2>/dev/null && \
+            mkswap /dev/zram0 >/dev/null 2>&1 && \
+            swapon -p 100 /dev/zram0 2>/dev/null && log "zram0 (2GiB) enabled"
+    fi
+    if [ -f /newroot/mnt/super/swapfile ]; then
+        swapon -p 10 /newroot/mnt/super/swapfile 2>/dev/null && log "swapfile enabled"
+    fi
+else
+    log "boot mode: fallback direct userdata (no /mnt/super/rootfs.sqsh)"
+    umount /mnt/super 2>/dev/null || true
+    mount --move /mnt/userdata /newroot
+fi
+
+# 5. Switch root
+mkdir -p /newroot/dev /newroot/proc /newroot/sys
+mount --move /dev /newroot/dev
+mount --move /proc /newroot/proc
+mount --move /sys /newroot/sys
+exec switch_root /newroot /sbin/init || rescue_shell "switch_root failed"

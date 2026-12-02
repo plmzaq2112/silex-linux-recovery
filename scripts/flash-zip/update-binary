@@ -1,0 +1,135 @@
+#!/sbin/sh
+# Silex OS Flashable Zip - Pure POSIX sh update-binary
+# Compatible with both TWRP and Silex Linux Recovery (silex-flash).
+# Args: $1=API_VER $2=OUTFD $3=ZIPFILE
+
+set -eu
+
+OUTFD="${2:-1}"
+ZIPFILE="${3:-}"
+
+ui_print() {
+    if [ -n "$OUTFD" ] && [ "$OUTFD" != "1" ] && [ -e "/proc/self/fd/$OUTFD" ]; then
+        printf 'ui_print %s\nui_print\n' "$*" >&"$OUTFD" 2>/dev/null || echo "$*"
+    else
+        echo "[silex-flash] $*"
+    fi
+}
+
+die() { ui_print "ERROR: $*"; exit 1; }
+
+find_part() {
+    label="$1"
+    for p in "/dev/disk/by-partlabel/$label" "/dev/block/by-name/$label" "/dev/block/bootdevice/by-name/$label"; do
+        [ -b "$p" ] && { echo "$p"; return 0; }
+    done
+    for u in /sys/class/block/mmcblk[0-9]p*/uevent; do
+        [ -f "$u" ] || continue
+        pn=$(grep '^PARTNAME=' "$u" 2>/dev/null | head -n 1 | cut -d= -f2)
+        if [ "$pn" = "$label" ]; then
+            echo "/dev/$(basename "$(dirname "$u")")"
+            return 0
+        fi
+    done
+    return 1
+}
+
+[ -f "$ZIPFILE" ] || die "zip file not found: $ZIPFILE"
+
+WORKDIR="/tmp/silex-flash-$$"
+mkdir -p "$WORKDIR"
+cleanup() {
+    umount "$WORKDIR/super" 2>/dev/null || true
+    umount "$WORKDIR/userdata" 2>/dev/null || true
+    rm -rf "$WORKDIR"
+}
+trap cleanup EXIT
+
+ui_print "=== Silex OS Flasher ==="
+ui_print "Package: $(basename "$ZIPFILE")"
+
+# 1. Read manifest.env
+unzip -oq "$ZIPFILE" manifest.env -d "$WORKDIR" || die "manifest.env missing in zip"
+. "$WORKDIR/manifest.env"
+
+[ "${DEVICE:-}" = "dandelion" ] || die "device mismatch: expected dandelion, got ${DEVICE:-none}"
+PACK_TYPE="${PACK_TYPE:-full}"
+ui_print "Device: $DEVICE | Type: $PACK_TYPE | Version: ${VERSION:-dev}"
+
+# 2. Locate partitions
+BOOT_DEV=$(find_part boot || true)
+SUPER_DEV=$(find_part super || true)
+DATA_DEV=$(find_part userdata || true)
+[ -n "$SUPER_DEV" ] || die "super partition not found"
+[ -n "$DATA_DEV" ] || die "userdata partition not found"
+ui_print "Partitions: boot=${BOOT_DEV:-none} super=$SUPER_DEV userdata=$DATA_DEV"
+
+# 3. Helper to extract & verify a payload file
+extract_verify() {
+    fname="$1"
+    expected_sha="$2"
+    dest="$3"
+    ui_print "Extracting $fname..."
+    unzip -op "$ZIPFILE" "$fname" > "$dest" || die "extract $fname failed"
+    if [ -n "$expected_sha" ]; then
+        got_sha=$(sha256sum "$dest" | awk '{print $1}')
+        [ "$got_sha" = "$expected_sha" ] || die "SHA256 mismatch for $fname"
+    fi
+}
+
+# 4. Handle super (ext4) for full / base / kernel
+if [ "$PACK_TYPE" = "full" ] || [ "$PACK_TYPE" = "base" ] || [ "$PACK_TYPE" = "kernel" ]; then
+    mkdir -p "$WORKDIR/super"
+    if ! mount -t ext4 -o rw,noatime "$SUPER_DEV" "$WORKDIR/super" 2>/dev/null; then
+        ui_print "Formatting super as ext4 (first-time Silex OS setup)..."
+        mkfs.ext4 -F -L silex-super "$SUPER_DEV" || die "mkfs.ext4 super failed"
+        mount -t ext4 -o rw,noatime "$SUPER_DEV" "$WORKDIR/super" || die "mount super failed"
+    fi
+
+    for item in "rootfs.sqsh:${SHA256_ROOTFS:-}" "modules.sqsh:${SHA256_MODULES:-}" "firmware.sqsh:${SHA256_FIRMWARE:-}"; do
+        f="${item%%:*}"
+        s="${item#*:}"
+        if unzip -l "$ZIPFILE" "$f" 2>/dev/null | grep -qF "$f"; then
+            extract_verify "$f" "$s" "$WORKDIR/super/${f}.new"
+            mv -f "$WORKDIR/super/${f}.new" "$WORKDIR/super/$f"
+            ui_print "Installed $f"
+        fi
+    done
+
+    if [ ! -f "$WORKDIR/super/swapfile" ] && [ "$PACK_TYPE" = "full" ]; then
+        ui_print "Creating 2 GiB swapfile on super..."
+        if command -v fallocate >/dev/null 2>&1; then
+            fallocate -l 2G "$WORKDIR/super/swapfile" || dd if=/dev/zero of="$WORKDIR/super/swapfile" bs=1M count=2048 status=none
+        else
+            dd if=/dev/zero of="$WORKDIR/super/swapfile" bs=1M count=2048 status=none
+        fi
+        chmod 0600 "$WORKDIR/super/swapfile"
+        mkswap "$WORKDIR/super/swapfile" >/dev/null 2>&1 || true
+    fi
+    sync
+    umount "$WORKDIR/super"
+fi
+
+# 5. Handle userdata overlay dirs (never wipes /home or /root unless explicit wipe)
+mkdir -p "$WORKDIR/userdata"
+mount -t ext4 -o rw,noatime "$DATA_DEV" "$WORKDIR/userdata" || die "mount userdata failed"
+if [ "$PACK_TYPE" = "wipe" ]; then
+    ui_print "Wiping OverlayFS upper/work (factory reset)..."
+    rm -rf "$WORKDIR/userdata/overlay/upper" "$WORKDIR/userdata/overlay/work"
+fi
+mkdir -p "$WORKDIR/userdata/overlay/upper" "$WORKDIR/userdata/overlay/work" \
+         "$WORKDIR/userdata/home" "$WORKDIR/userdata/root"
+sync
+umount "$WORKDIR/userdata"
+
+# 6. Flash boot.img last (atomic safety)
+if unzip -l "$ZIPFILE" boot.img 2>/dev/null | grep -qF "boot.img"; then
+    [ -n "$BOOT_DEV" ] || die "boot partition not found"
+    extract_verify "boot.img" "${SHA256_BOOT:-}" "$WORKDIR/boot.img"
+    ui_print "Flashing boot.img -> $BOOT_DEV..."
+    dd if="$WORKDIR/boot.img" of="$BOOT_DEV" bs=1M conv=fsync 2>/dev/null || dd if="$WORKDIR/boot.img" of="$BOOT_DEV" bs=1M
+    sync
+fi
+
+ui_print "=== Flash Complete ==="
+exit 0

@@ -1,16 +1,36 @@
 #!/bin/sh
-# Silex Recovery CLI flasher for TWRP / Silex flashable .zip packages
+# Silex Recovery CLI flasher for Silex packages and full Android BLOCK OTAs.
 set -eu
 
+ANDROID_INSTALLER=/usr/local/lib/silex/android_ota.py
+android_flash() {
+    command -v python3 >/dev/null 2>&1 || {
+        echo "This Recovery image was built without the Android OTA runtime." >&2
+        exit 1
+    }
+    exec python3 "$ANDROID_INSTALLER" "$@"
+}
+
+case "${1:-}" in
+    --check|--replace-super|--format-data) android_flash "$@" ;;
+esac
+
 ZIP="${1:-}"
-if [ -z "$ZIP" ] || [ ! -f "$ZIP" ]; then
+if [ "$#" -ne 1 ] || [ ! -f "$ZIP" ]; then
     echo "Usage: silex-flash <package.zip>"
-    echo "Example: silex-flash /mnt/sd/silex-os-dandelion.zip"
+    echo "       silex-flash --check <Android-package.zip>"
+    echo "       silex-flash --replace-super [--format-data] <Android-package.zip>"
     exit 1
 fi
 
-TMP="/tmp/silex-upd-$$"
-mkdir -p "$TMP"
+# Check the listing itself (BusyBox unzip can succeed for an absent entry).
+ZIP="$(realpath "$ZIP")"
+ENTRIES="$(unzip -l "$ZIP")"
+if printf '%s\n' "$ENTRIES" | grep -Eq '[[:space:]](META-INF/com/android/metadata(\.pb)?|dynamic_partitions_op_list|payload\.bin)$'; then
+    android_flash "$ZIP"
+fi
+
+TMP="$(mktemp -d /tmp/silex-upd.XXXXXX)"
 trap 'rm -rf "$TMP"' EXIT
 
 unzip -oq "$ZIP" META-INF/com/google/android/update-binary -d "$TMP" || {
@@ -18,4 +38,4 @@ unzip -oq "$ZIP" META-INF/com/google/android/update-binary -d "$TMP" || {
     exit 1
 }
 chmod 0755 "$TMP/META-INF/com/google/android/update-binary"
-exec "$TMP/META-INF/com/google/android/update-binary" 3 1 "$ZIP"
+"$TMP/META-INF/com/google/android/update-binary" 3 1 "$ZIP"

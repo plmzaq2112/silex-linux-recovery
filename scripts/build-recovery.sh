@@ -9,8 +9,8 @@ WORKSPACE="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 # WSL-native build dir for speed; override with BUILD_DIR env.
 BUILD_DIR="${BUILD_DIR:-$HOME/.cache/silex-recovery-build}"
-DIST_DIR="$WORKSPACE/dist"
-KERNEL_SRC="$(cd "$WORKSPACE/kernel/linux" && pwd -P)"
+DIST_DIR="$(realpath -m "${DIST_DIR:-$WORKSPACE/dist}")"
+KERNEL_SRC="${KERNEL_SRC:-$WORKSPACE/kernel/linux}"
 RECOVERY_CONFIG="$WORKSPACE/kernel/configs/recovery-7.1.config"
 BASE_BOOT="$WORKSPACE/twrp-3.7.1_12-0-blossom.img"
 PACK_PY="$SCRIPT_DIR/pack_boot_mainline.py"
@@ -32,7 +32,9 @@ check_prereqs() {
     need_cmd cpio
     need_cmd gzip
     need_cmd dtc
-    [ -d "$KERNEL_SRC" ] || die "kernel source not found: $KERNEL_SRC"
+    if [ "${REUSE_KERNEL:-0}" != 1 ]; then
+        [ -d "$KERNEL_SRC" ] || die "kernel source not found: $KERNEL_SRC"
+    fi
     [ -f "$RECOVERY_CONFIG" ] || die "recovery config not found: $RECOVERY_CONFIG"
     [ -f "$BASE_BOOT" ] || die "base boot image not found: $BASE_BOOT"
     [ -f "$PACK_PY" ] || die "pack script not found: $PACK_PY"
@@ -48,9 +50,10 @@ build_kernel() {
     log "kernel build done"
 }
 
-assemble_initramfs() {
+assemble_initramfs() (
     local staging out
     staging="$(mktemp -d)"
+    trap 'rm -rf "$staging"' EXIT
     out="$DIST_DIR/initramfs-recovery.cpio.gz"
     mkdir -p "$DIST_DIR"
 
@@ -67,6 +70,7 @@ assemble_initramfs() {
     if [ -d "$WORKSPACE/overlay" ]; then
         cp -a "$WORKSPACE/overlay/." "$staging/"
     fi
+    bash "$SCRIPT_DIR/install-android-ota-runtime.sh" "$staging"
 
     # PID1 init for initramfs: kernel runs /init
     if [ ! -e "$staging/init" ]; then
@@ -80,9 +84,8 @@ assemble_initramfs() {
 
     # Build cpio.gz
     (cd "$staging" && find . -print0 | sort -z | cpio --null -o --format=newc 2>/dev/null | gzip -9 > "$out")
-    rm -rf "$staging"
     log "initramfs size: $(du -h "$out" | cut -f1)"
-}
+)
 
 pack_bootimg() {
     local kernel dtb out
@@ -123,7 +126,9 @@ pack_bootimg() {
 main() {
     check_prereqs
     mkdir -p "$DIST_DIR"
-    build_kernel
+    if [ "${REUSE_KERNEL:-0}" != 1 ]; then
+        build_kernel
+    fi
     assemble_initramfs
     pack_bootimg
     log "done"

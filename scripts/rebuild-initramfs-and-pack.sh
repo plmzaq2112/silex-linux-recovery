@@ -9,6 +9,7 @@ cp -a "$WORK/rootfs-alpine/." "$staging/"
 mkdir -p "$staging/proc" "$staging/sys" "$staging/dev" "$staging/run" "$staging/tmp" \
   "$staging/mnt/system" "$staging/mnt/data" "$staging/mnt/cache" "$staging/mnt/super" "$staging/etc/recovery"
 cp -a "$WORK/overlay/." "$staging/"
+bash "$WORK/scripts/install-android-ota-runtime.sh" "$staging"
 ln -sf /sbin/init "$staging/init" 2>/dev/null || true
 chmod 0755 "$staging/etc/init.d/rcS" "$staging/usr/local/sbin/recovery-power" "$staging/usr/local/sbin/serial-shell" 2>/dev/null || true
 (cd "$staging" && find . -print0 | sort -z | cpio --null -o --format=newc 2>/dev/null | gzip -9 > "$DIST/initramfs-recovery.cpio.gz")

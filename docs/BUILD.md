@@ -31,6 +31,10 @@ aarch64-linux-gnu-strip overlay/sbin/silex-ui
 
 ## 3. 打包 initramfs 与 `recovery.img`
 
+构建机需要本机架构的 Alpine `apk.static`。也可通过 `APK_TOOL` 指定本机可执行的
+Alpine `apk`。构建时按根文件系统的 Alpine 仓库和签名密钥安装 ARM64
+`python3` 与 `py3-brotli`，用于 Recovery 离线安装 Android BLOCK OTA。
+
 注意：使用 `dandelion-recovery.dtb` 时必须设置 `SKIP_RECOVERY_DTBO=1`（`recovery_dtbo=0`），避免 LK 叠加旧版 vendor dtbo 导致启动失败。
 
 ```bash
@@ -38,6 +42,7 @@ STAGING=$(mktemp -d)
 cp -a rootfs-alpine/. "$STAGING/"
 mkdir -p "$STAGING"/{proc,sys,dev,run,tmp,mnt/system,mnt/data,mnt/cache,mnt/super,etc/recovery}
 cp -a overlay/. "$STAGING/"
+bash scripts/install-android-ota-runtime.sh "$STAGING"
 [ -e "$STAGING/init" ] || ln -sf /sbin/init "$STAGING/init"
 chmod 0755 "$STAGING/init" "$STAGING/etc/init.d/rcS" "$STAGING"/sbin/silex-* "$STAGING"/usr/local/sbin/* "$STAGING"/usr/local/bin/* 2>/dev/null || true
 (cd "$STAGING" && find . -print0 | sort -z | cpio --null -o --format=newc 2>/dev/null | gzip -9 > "$OLDPWD/dist/initramfs-recovery.cpio.gz")

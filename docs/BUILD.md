@@ -15,6 +15,12 @@ sudo apt install gcc-aarch64-linux-gnu make python3 cpio gzip device-tree-compil
 ```bash
 BUILD_DIR="$HOME/.cache/silex-recovery-build"
 mkdir -p "$BUILD_DIR"
+for patch in kernel/patches/0001-rtc-mt6397-mt6357-poweroff.patch kernel/patches/0002-rtc-mt6397-mt6357-fastboot-reboot.patch; do
+    patch_path="$PWD/$patch"
+    if ! git -C kernel/linux apply --reverse --check "$patch_path" 2>/dev/null; then
+        git -C kernel/linux apply "$patch_path" || exit 1
+    fi
+done
 cp kernel/configs/recovery-7.1.config "$BUILD_DIR/.config"
 make -C kernel/linux O="$BUILD_DIR" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
 make -C kernel/linux O="$BUILD_DIR" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" Image.gz
@@ -22,11 +28,13 @@ make -C kernel/linux O="$BUILD_DIR" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- 
 dtc -I dts -O dtb -o kernel/dts/dandelion-recovery.dtb kernel/dts/dandelion-recovery.dts
 ```
 
-## 2. 编译 `silex-ui`
+## 2. 编译 `silex-ui` 和 `silex-adbd`
 
 ```bash
 aarch64-linux-gnu-gcc -static -O2 -Wall -Wextra -o overlay/sbin/silex-ui src/silex-ui.c -lutil
 aarch64-linux-gnu-strip overlay/sbin/silex-ui
+aarch64-linux-gnu-gcc -static -O2 -Wall -Wextra -o overlay/sbin/silex-adbd src/silex-adbd.c -lutil -pthread
+aarch64-linux-gnu-strip overlay/sbin/silex-adbd
 ```
 
 ## 3. 打包 initramfs 与 `recovery.img`

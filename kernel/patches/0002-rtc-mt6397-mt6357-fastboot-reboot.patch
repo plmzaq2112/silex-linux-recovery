@@ -1,0 +1,63 @@
+--- a/drivers/rtc/rtc-mt6397.c
++++ b/drivers/rtc/rtc-mt6397.c
+@@ -256,6 +256,39 @@
+ 	return NOTIFY_DONE;
+ }
+ 
++
++/* MTK LK checks RTC_PDN1 bit 13 for a one-shot Fastboot request. */
++struct mtk_rtc_reboot {
++	struct notifier_block notifier;
++	struct mt6397_rtc *rtc;
++};
++
++static int mtk_rtc_reboot_notify(struct notifier_block *notifier,
++				 unsigned long action, void *command)
++{
++	struct mtk_rtc_reboot *reboot =
++		container_of(notifier, struct mtk_rtc_reboot, notifier);
++	struct mt6397_rtc *rtc = reboot->rtc;
++	const char *mode = command;
++	unsigned int value = 0;
++	int ret;
++
++	if (action != SYS_RESTART)
++		return NOTIFY_DONE;
++	if (mode && (!strcmp(mode, "bootloader") || !strcmp(mode, "fastboot")))
++		value = BIT(13);
++
++	mutex_lock(&rtc->lock);
++	ret = regmap_update_bits(rtc->regmap, rtc->addr_base + 0x002c,
++				 BIT(13), value);
++	if (!ret)
++		ret = mtk_rtc_write_trigger(rtc);
++	mutex_unlock(&rtc->lock);
++	if (ret)
++		dev_err(rtc->rtc_dev->dev.parent, "RTC reboot flag failed: %d\n", ret);
++	return NOTIFY_DONE;
++}
++
+ static int mtk_rtc_probe(struct platform_device *pdev)
+ {
+ 	struct resource *res;
+@@ -310,6 +343,20 @@
+ 		devm_register_sys_off_handler(&pdev->dev, SYS_OFF_MODE_POWER_OFF,
+ 					      SYS_OFF_PRIO_FIRMWARE + 1,
+ 					      mtk_rtc_do_pwroff, rtc);
++
++
++	if (of_device_is_compatible(pdev->dev.of_node, "mediatek,mt6357-rtc")) {
++		struct mtk_rtc_reboot *reboot;
++
++		reboot = devm_kzalloc(&pdev->dev, sizeof(*reboot), GFP_KERNEL);
++		if (!reboot)
++			return -ENOMEM;
++		reboot->rtc = rtc;
++		reboot->notifier.notifier_call = mtk_rtc_reboot_notify;
++		ret = devm_register_reboot_notifier(&pdev->dev, &reboot->notifier);
++		if (ret)
++			return ret;
++	}
+ 
+ 	return devm_rtc_register_device(rtc->rtc_dev);
+ }

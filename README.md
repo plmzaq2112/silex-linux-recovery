@@ -2,10 +2,11 @@
 
 Redmi 9A (`dandelion` / MT6762G, A-only) 的原生 Linux 救砖 Recovery，基于 **主线 Linux 7.1 (`mt6765+`)** 与 **Alpine Linux 3.24.4** 最小救援 rootfs 构建，面向手机 Linux（Ubuntu / Alpine / postmarketOS）日常维护与救砖。
 
-## 当前版本 `v0.1.2`
+## 当前版本 `v0.1.3`
 
-`v0.1.2` 加入 Redmi 9A 完整 Android BLOCK OTA 原包安装。PenguinOS 和 crDroid
-已完成真机刷写验证，crDroid 已验证首次启动。安装器提供分阶段计时及写入回读校验。
+`v0.1.3` 加入 USB ADB 和无需 SD 卡的原包 sideload 安装，修复握手、流控、
+shell 退出码和格式化输出污染协议的问题。crDroid 12.10 已通过原包 USB sideload
+全新安装、分区回读和 Recovery 保留校验，并确认进入首次设置或桌面。
 
 ### 主要功能
 - **主线 7.1 精简内核（`7.1.0-dandelion-recovery-a12bbb`）**：8 核 SMP、硬件看门狗（`mtk-wdt`）、`syscon-reboot-mode`（支持重启到 Fastboot / Recovery）、MT6357 PMIC `RTC_BBPU` 硬件断电关机、`pstore/ramoops` 崩溃日志持久化；已关闭未使用的 DRM/GPU、音频、摄像头、WiFi/BT、MT6370 等驱动与 DTB 节点。
@@ -15,9 +16,10 @@ Redmi 9A (`dandelion` / MT6762G, A-only) 的原生 Linux 救砖 Recovery，基�
   - 顶栏显示实时时间（`HH:MM:SS`，`CST-8`）与 `adc-battery` 电量百分比。
   - 60 秒无操作自动息屏并通过 `/dev/gpiochip0`（GPIO 154）关闭背光，触控或按键唤醒。
   - 内置 PTY 终端（iOS 布局 + PC 扩展行软键盘，支持退格与 CSI 光标控制）及背景暗化重启弹窗。
-- **USB 维护通道（`NCM + ACM`）**：
+- **USB 维护通道（`NCM + ACM + ADB`）**：
   - USB 网卡（`usb0`）：`172.16.42.1/24`，`dropbear` SSH 监听 `22` 端口。
   - USB 串口（`ttyGS0`）：插线即可获取 root shell。
+  - ADB 支持 root shell、普通文件及目录的 push/pull、sideload 与重启，可与 USB 串口同时使用。
 - **分区保护与救砖工具箱**：
   - 自动生成全部 43 个 `/dev/disk/by-partlabel/*` 符号链接并识别 microSD（`mmcblk1p1`）。
   - 开机自动清理 `para` BCB 标志防止重启死循环，并将 `preloader`/`lk`/`nvram`/`nvdata`/`persist` 等 17 个关键底层分区设为只读（`blockdev --setro`）。
@@ -47,7 +49,8 @@ fastboot reboot recovery
 
 ## Android 卡刷
 
-Redmi 9A 的完整 Android BLOCK OTA 可以通过 `silex-flash` 从 microSD 安装。
+Redmi 9A 的完整 Android BLOCK OTA 可以通过 `silex-flash` 从 microSD 安装，
+也可通过下面的 USB sideload 流程直接从电脑安装。
 安装器支持 Android 动态分区、ext4 vendor 和 Brotli 压缩的 v4 完整块传输。
 当前仅支持完整包，增量包、`payload.bin` OTA 和需要额外 Edify 操作的包会被拒绝。
 安装器将 vendor 暂存到 `/tmp` 后检查原厂 Recovery 恢复服务。若存在该服务且包本身关闭了 AVB 验证，
@@ -85,6 +88,40 @@ ZIP 中附带的 `recovery.img` 不会写入。若安装脚本明确要求写入
 解压缓冲。若刷写中断，请回到 Recovery，用同一份原包和相同选项从头重试。
 模拟测试覆盖了 `super` 元数据与 `boot` 写到一半时的重试，确认重试会重新校验和写入，
 且 Recovery 的内容保持一致。中断测试使用模拟磁盘，真机验证覆盖正常刷入和启动。
+
+## USB ADB 与 sideload
+
+ADB 支持 `adb root`、`adb shell`、`adb exec-out`、普通文件及目录的
+`adb push/pull`、重启命令和 `adb sideload`。
+USB 组合包含 NCM、ACM 和 ADB，Recovery 的 ADB 提供 root shell。
+文件传输使用旧版 sync 协议，上传采用临时文件和原子替换，暂不支持上传符号链接。
+
+```sh
+adb devices
+adb shell
+adb push local-file /tmp/local-file
+adb pull /tmp/recovery.log
+```
+
+从电脑直接安装 Android ZIP 时，先在手机终端运行 `silex-sideload`，
+再在电脑运行 `adb sideload ROM.zip`。ZIP 按需从电脑读取，手机无需保存完整包。
+
+需要全新安装时使用 `silex-sideload --format-data`，从 Silex OS 切换时另加
+`--replace-super`。这两项选项的含义与 `silex-flash` 相同。
+只检查包时使用 `silex-sideload --check`，crDroid 全新安装包的预检再加
+`--format-data`。预检模式不会格式化数据。
+临时 vendor 检查仍需使用 Recovery 的 `/tmp` 空间，安装前会检查容量。
+本地刷包与 sideload 共用安装器和互斥锁。
+
+crDroid 12.10 原包已通过 USB sideload 真机全新安装、分区回读和 Recovery
+保留校验，并确认进入首次设置或桌面。本次成功安装约用时 15 分 11 秒。
+安装器将子进程的标准输入输出与 sideload 协议分离，格式化日志写入安装日志。
+
+安装结果以手机终端和 `/run/silex-sideload/result.json` 为准，
+可用 `adb pull /run/silex-sideload/install.log` 导出日志。
+电脑端 sideload 的进度和返回值表示传输会话结束，具体安装结果需查看 Recovery。
+Windows Platform Tools 37.0.1 的 `adb reconnect` 在本机出现过移除设备后不再扫描的情况，
+可运行 `adb kill-server`、`adb start-server` 重新扫描。
 
 ## 默认访问信息
 

@@ -3,6 +3,9 @@
 #include <fcntl.h>
 #include <linux/usb/ch9.h>
 #include <linux/usb/functionfs.h>
+#include <linux/aio_abi.h>
+#include <linux/reboot.h>
+#include <linux/fs.h>
 #include <poll.h>
 #include <pthread.h>
 #include <pty.h>
@@ -16,6 +19,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <sys/syscall.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -65,7 +69,14 @@ struct adb_stream {
     pid_t pid;
     int fd_in;   /* write to child */
     int fd_out;  /* read from child */
-    int want_close;
+    int fd_err;
+    uint8_t *pending_input;
+    size_t input_offset;
+    size_t input_length;
+    int awaiting_okay;
+    int exit_sent;
+    int child_status;
+    int child_exited;
     /* shell_v2 incoming subprotocol parser */
     uint8_t hdr_buf[5];
     size_t hdr_have;
@@ -82,6 +93,8 @@ static int g_ep2_thread_running = 0;
 static struct adb_stream g_streams[MAX_STREAMS];
 static uint32_t g_next_id = 1;
 static uint32_t g_host_maxdata = MAX_PAYLOAD;
+static uint32_t g_version;
+static int g_transport_failed;
 
 static void set_adb_state(const char *state) {
     int fd = open(ADB_STATE_PATH ".tmp", O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -98,8 +111,8 @@ static int write_exact(int fd, const void *buf, size_t len) {
     const uint8_t *p = buf;
     while (len > 0) {
         ssize_t w = write(fd, p, len);
-        if (w < 0) {
-            if (errno == EINTR) continue;
+        if (w <= 0) {
+            if (w < 0 && errno == EINTR) continue;
             return -1;
         }
         p += w;
@@ -123,7 +136,7 @@ static int read_exact(int fd, void *buf, size_t len) {
 }
 
 static int send_pkt(uint32_t cmd, uint32_t arg0, uint32_t arg1, const void *data, uint32_t len) {
-    if (g_ep1 < 0) return -1;
+    if (g_ep1 < 0 || len > g_host_maxdata) return -1;
     uint32_t sum = 0;
     if (len > 0 && data) {
         const uint8_t *p = data;
@@ -270,7 +283,7 @@ static const struct ffs_descs g_descs = {
     },
     .os_descs = {
         .header = {
-            .interface = 1,
+            .interface = 0,
             .dwLength = sizeof(struct usb_os_desc_header) + sizeof(struct usb_ext_compat_desc),
             .bcdVersion = 0x0100,
             .wIndex = 4,
@@ -307,7 +320,7 @@ static const struct ffs_strings g_strings = {
 };
 
 static int init_ffs_ep0(void) {
-    int fd = open(ADB_FFS_DIR "/ep0", O_RDWR);
+    int fd = open(ADB_FFS_DIR "/ep0", O_RDWR | O_CLOEXEC);
     if (fd < 0) return -1;
     if (write(fd, &g_descs, sizeof(g_descs)) < 0) {
         close(fd);
@@ -324,7 +337,9 @@ static void close_stream(struct adb_stream *s, int send_clse) {
     if (!s->active) return;
     if (s->fd_in >= 0) close(s->fd_in);
     if (s->fd_out >= 0 && s->fd_out != s->fd_in) close(s->fd_out);
-    if (s->pid > 0) {
+    if (s->fd_err >= 0) close(s->fd_err);
+    free(s->pending_input);
+    if (s->pid > 0 && !s->child_exited) {
         kill(-s->pid, SIGHUP);
         kill(s->pid, SIGTERM);
         waitpid(s->pid, NULL, WNOHANG);
@@ -336,7 +351,7 @@ static void close_stream(struct adb_stream *s, int send_clse) {
 
 static void close_endpoints(void) {
     for (int i = 0; i < MAX_STREAMS; i++) close_stream(&g_streams[i], 0);
-    if (g_ep2 >= 0) { close(g_ep2); g_ep2 = -1; }
+    g_version = 0;
     if (g_ep2_thread_running) {
         pthread_cancel(g_ep2_thread);
         pthread_join(g_ep2_thread, NULL);
@@ -344,21 +359,82 @@ static void close_endpoints(void) {
     }
     if (g_ep2_pipe[0] >= 0) { close(g_ep2_pipe[0]); g_ep2_pipe[0] = -1; }
     if (g_ep2_pipe[1] >= 0) { close(g_ep2_pipe[1]); g_ep2_pipe[1] = -1; }
+    if (g_ep2 >= 0) { close(g_ep2); g_ep2 = -1; }
     if (g_ep1 >= 0) { close(g_ep1); g_ep1 = -1; }
+}
+
+struct usb_reader {
+    aio_context_t context;
+    uint8_t *buffers;
+};
+
+static void close_reader_pipe(void *arg) {
+    struct usb_reader *reader = arg;
+    if (reader->context) syscall(SYS_io_destroy, reader->context);
+    free(reader->buffers);
+    close(g_ep2_pipe[1]);
+    g_ep2_pipe[1] = -1;
 }
 
 static void *ep2_reader_fn(void *arg) {
     (void)arg;
-    uint8_t buf[65536];
+    /* Keep room for a header and payload from every simultaneous stream. */
+    enum { REQUESTS = 2 * MAX_STREAMS };
+    struct usb_reader reader = {0};
+    struct iocb requests[REQUESTS] = {0};
+    struct iocb *submitted[REQUESTS];
+    ssize_t completed[REQUESTS];
+    volatile unsigned next = 0;
+    pthread_cleanup_push(close_reader_pipe, &reader);
+    for (int i = 0; i < REQUESTS; i++) completed[i] = -1;
+    reader.buffers = malloc(REQUESTS * MAX_PAYLOAD);
+    if (!reader.buffers || syscall(SYS_io_setup, REQUESTS, &reader.context) < 0) {
+        perror("ADB io_setup");
+        goto done;
+    }
+    for (int i = 0; i < REQUESTS; i++) {
+        requests[i].aio_data = i;
+        requests[i].aio_lio_opcode = IOCB_CMD_PREAD;
+        requests[i].aio_fildes = g_ep2;
+        requests[i].aio_buf = (uintptr_t)(reader.buffers + i * MAX_PAYLOAD);
+        requests[i].aio_nbytes = MAX_PAYLOAD;
+        submitted[i] = &requests[i];
+    }
+    if (syscall(SYS_io_submit, reader.context, REQUESTS, submitted) != REQUESTS) {
+        perror("ADB initial io_submit");
+        goto done;
+    }
     for (;;) {
-        ssize_t r = read(g_ep2, buf, sizeof(buf));
-        if (r <= 0) {
-            if (r < 0 && errno == EINTR) continue;
+        struct io_event event;
+        /* Raw io_getevents is not a pthread cancellation point. */
+        struct timespec timeout = { .tv_nsec = 100000000 };
+        long count = syscall(SYS_io_getevents, reader.context, 1, 1, &event, &timeout);
+        pthread_testcancel();
+        if (count < 0) {
+            if (errno == EINTR) continue;
             break;
         }
-        if (write_exact(g_ep2_pipe[1], buf, (size_t)r) < 0) break;
+        if (!count) continue;
+        if ((int64_t)event.res < 0 || event.res > MAX_PAYLOAD ||
+            event.data >= REQUESTS) {
+            fprintf(stderr, "ADB USB completion error: %lld\n", (long long)event.res);
+            break;
+        }
+        completed[event.data] = event.res;
+        while (completed[next] >= 0) {
+            uint8_t *buffer = reader.buffers + next * MAX_PAYLOAD;
+            if (write_exact(g_ep2_pipe[1], buffer, completed[next]) < 0) goto done;
+            completed[next] = -1;
+            struct iocb *request = &requests[next];
+            if (syscall(SYS_io_submit, reader.context, 1, &request) != 1) {
+                perror("ADB io_submit");
+                goto done;
+            }
+            next = (next + 1) % REQUESTS;
+        }
     }
-    if (g_ep2_pipe[1] >= 0) { close(g_ep2_pipe[1]); g_ep2_pipe[1] = -1; }
+done:
+    pthread_cleanup_pop(1);
     return NULL;
 }
 
@@ -373,27 +449,32 @@ static struct adb_stream *find_stream(uint32_t local_id, uint32_t remote_id) {
 
 static void write_bcb_and_reboot(const char *target) {
     const char *bcb = NULL;
+    const char *mode = NULL;
     if (strcmp(target, "bootloader") == 0 || strcmp(target, "fastboot") == 0)
         bcb = "bootonce-bootloader";
     else if (strcmp(target, "recovery") == 0)
         bcb = "boot-recovery";
+    if (bcb) mode = strcmp(bcb, "boot-recovery") == 0 ? "recovery" : "bootloader";
 
     if (bcb) {
         const char *paths[] = { "/dev/disk/by-partlabel/para", "/dev/disk/by-partlabel/misc", NULL };
         for (int i = 0; paths[i]; i++) {
-            int fd = open(paths[i], O_WRONLY);
+            int fd = open(paths[i], O_RDWR | O_SYNC);
             if (fd >= 0) {
-                char buf[64] = {0};
+                char buf[512] = {0};
                 snprintf(buf, sizeof(buf), "%s", bcb);
-                ssize_t w = write(fd, buf, sizeof(buf));
-                (void)w;
-                fsync(fd);
+                if (write_exact(fd, buf, sizeof(buf)) < 0 || fsync(fd) < 0)
+                    perror("ADB BCB write");
+                ioctl(fd, BLKFLSBUF, 0);
                 close(fd);
                 break;
             }
         }
     }
     sync();
+    if (mode)
+        syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2,
+                LINUX_REBOOT_CMD_RESTART2, mode);
     reboot(RB_AUTOBOOT);
 }
 
@@ -415,6 +496,7 @@ static void spawn_shell_v2(struct adb_stream *s, const char *cmd) {
         }
         _exit(127);
     }
+    fcntl(master, F_SETFD, FD_CLOEXEC);
     fcntl(master, F_SETFL, fcntl(master, F_GETFL, 0) | O_NONBLOCK);
     s->kind = STREAM_SHELL_V2;
     s->pid = pid;
@@ -422,9 +504,20 @@ static void spawn_shell_v2(struct adb_stream *s, const char *cmd) {
     s->fd_out = master;
 }
 
-static void spawn_exec(struct adb_stream *s, const char *cmd) {
-    int p_in[2], p_out[2];
-    if (pipe(p_in) < 0 || pipe(p_out) < 0) {
+static void spawn_exec(struct adb_stream *s, const char *cmd, enum stream_kind kind) {
+    int p_in[2], p_out[2], p_err[2] = { -1, -1 };
+    if (pipe2(p_in, O_CLOEXEC) < 0) {
+        close_stream(s, 1);
+        return;
+    }
+    if (pipe2(p_out, O_CLOEXEC) < 0) {
+        close(p_in[0]); close(p_in[1]);
+        close_stream(s, 1);
+        return;
+    }
+    if (kind == STREAM_SHELL_V2 && pipe2(p_err, O_CLOEXEC) < 0) {
+        close(p_in[0]); close(p_in[1]);
+        close(p_out[0]); close(p_out[1]);
         close_stream(s, 1);
         return;
     }
@@ -432,6 +525,7 @@ static void spawn_exec(struct adb_stream *s, const char *cmd) {
     if (pid < 0) {
         close(p_in[0]); close(p_in[1]);
         close(p_out[0]); close(p_out[1]);
+        if (p_err[0] >= 0) { close(p_err[0]); close(p_err[1]); }
         close_stream(s, 1);
         return;
     }
@@ -439,7 +533,7 @@ static void spawn_exec(struct adb_stream *s, const char *cmd) {
         setsid();
         dup2(p_in[0], STDIN_FILENO);
         dup2(p_out[1], STDOUT_FILENO);
-        dup2(p_out[1], STDERR_FILENO);
+        dup2(p_err[1] >= 0 ? p_err[1] : p_out[1], STDERR_FILENO);
         close(p_in[0]); close(p_in[1]);
         close(p_out[0]); close(p_out[1]);
         setenv("HOME", "/root", 1);
@@ -449,15 +543,27 @@ static void spawn_exec(struct adb_stream *s, const char *cmd) {
     }
     close(p_in[0]);
     close(p_out[1]);
+    if (p_err[1] >= 0) close(p_err[1]);
     fcntl(p_out[0], F_SETFL, fcntl(p_out[0], F_GETFL, 0) | O_NONBLOCK);
-    s->kind = STREAM_EXEC;
+    fcntl(p_in[1], F_SETFL, fcntl(p_in[1], F_GETFL, 0) | O_NONBLOCK);
+    if (p_err[0] >= 0) fcntl(p_err[0], F_SETFL, O_NONBLOCK);
+    s->kind = kind;
     s->pid = pid;
     s->fd_in = p_in[1];
     s->fd_out = p_out[0];
+    s->fd_err = p_err[0];
 }
+
+#include "silex-adb-sync.h"
 
 static void handle_open(uint32_t remote_id, const char *svc) {
     if (strncmp(svc, "reboot:", 7) == 0) {
+        const char *target = svc + 7;
+        if (*target && strcmp(target, "system") && strcmp(target, "recovery") &&
+            strcmp(target, "bootloader") && strcmp(target, "fastboot")) {
+            send_pkt(A_CLSE, 0, remote_id, NULL, 0);
+            return;
+        }
         uint32_t lid = g_next_id++;
         send_pkt(A_OKAY, lid, remote_id, NULL, 0);
         send_pkt(A_CLSE, lid, remote_id, NULL, 0);
@@ -479,15 +585,42 @@ static void handle_open(uint32_t remote_id, const char *svc) {
     s->active = 1;
     s->local_id = g_next_id++;
     s->remote_id = remote_id;
-    s->fd_in = s->fd_out = -1;
+    s->fd_in = s->fd_out = s->fd_err = -1;
 
-    if (strncmp(svc, "shell,v2", 8) == 0) {
+    if (strcmp(svc, "sync:") == 0) {
+        spawn_sync(s);
+    } else if (strcmp(svc, "root:") == 0) {
+        spawn_exec(s, "printf 'adbd is already running as root\\n'", STREAM_EXEC);
+    } else if (strncmp(svc, "sideload-host:", 14) == 0) {
+        unsigned long long size;
+        unsigned block;
+        int parsed = 0;
+        if (sscanf(svc + 14, "%llu:%u%n", &size, &block, &parsed) != 2 ||
+            svc[14 + parsed] || !size || size > (128ULL << 30) ||
+            block < 4096 || block > (1U << 20) ||
+            access("/run/silex-sideload/request.json", R_OK) < 0) {
+            close_stream(s, 1);
+            return;
+        }
+        char command[256];
+        snprintf(command, sizeof(command),
+                 "exec python3 /usr/local/lib/silex/adb_sideload.py %llu %u "
+                 "2>>/run/silex-sideload/install.log", size, block);
+        spawn_exec(s, command, STREAM_EXEC);
+    } else if (strncmp(svc, "shell,v2", 8) == 0) {
         const char *colon = strchr(svc, ':');
-        spawn_shell_v2(s, colon ? colon + 1 : "");
+        if (!colon) {
+            close_stream(s, 1);
+            return;
+        }
+        if (memmem(svc, colon - svc, ",pty", 4))
+            spawn_shell_v2(s, colon + 1);
+        else
+            spawn_exec(s, colon + 1, STREAM_SHELL_V2);
     } else if (strncmp(svc, "exec:", 5) == 0) {
-        spawn_exec(s, svc + 5);
+        spawn_exec(s, svc + 5, STREAM_EXEC);
     } else if (strncmp(svc, "shell:", 6) == 0) {
-        spawn_exec(s, svc + 6);
+        spawn_exec(s, svc + 6, STREAM_EXEC);
     } else {
         close_stream(s, 1);
         return;
@@ -496,7 +629,17 @@ static void handle_open(uint32_t remote_id, const char *svc) {
     if (s->active) send_pkt(A_OKAY, s->local_id, s->remote_id, NULL, 0);
 }
 
-static void handle_shell_v2_wrte(struct adb_stream *s, const uint8_t *buf, size_t len) {
+static ssize_t write_child_input(struct adb_stream *s, const uint8_t *buf, size_t len) {
+    if (s->fd_in < 0) return len;
+    ssize_t written = write(s->fd_in, buf, len);
+    if (written >= 0) return written;
+    if (errno == EAGAIN || errno == EINTR) return 0;
+    if (s->fd_in != s->fd_out) close(s->fd_in);
+    s->fd_in = -1;
+    return len;
+}
+
+static size_t handle_shell_v2_wrte(struct adb_stream *s, const uint8_t *buf, size_t len) {
     size_t pos = 0;
     while (pos < len) {
         if (s->cur_rem == 0) {
@@ -510,16 +653,21 @@ static void handle_shell_v2_wrte(struct adb_stream *s, const uint8_t *buf, size_
             memcpy(&s->cur_rem, s->hdr_buf + 1, 4);
             s->hdr_have = 0;
             if (s->cur_id == ID_CLOSE_STDIN && s->cur_rem == 0) {
-                uint8_t eof_ch = 0x04;
-                ssize_t w = write(s->fd_in, &eof_ch, 1);
-                (void)w;
+                if (s->fd_in >= 0 && s->fd_in != s->fd_out) {
+                    close(s->fd_in);
+                    s->fd_in = -1;
+                } else {
+                    uint8_t eof_ch = 0x04;
+                    write_child_input(s, &eof_ch, 1);
+                }
             }
             if (s->cur_id == ID_WINDOW_SIZE_CHANGE) s->win_len = 0;
             continue;
         }
         size_t chunk = (len - pos < s->cur_rem) ? (len - pos) : s->cur_rem;
         if (s->cur_id == ID_STDIN && s->fd_in >= 0) {
-            write_exact(s->fd_in, buf + pos, chunk);
+            chunk = write_child_input(s, buf + pos, chunk);
+            if (!chunk) break;
         } else if (s->cur_id == ID_WINDOW_SIZE_CHANGE) {
             size_t space = sizeof(s->win_buf) - 1 - s->win_len;
             size_t cp = chunk < space ? chunk : space;
@@ -537,11 +685,29 @@ static void handle_shell_v2_wrte(struct adb_stream *s, const uint8_t *buf, size_
         pos += chunk;
         s->cur_rem -= (uint32_t)chunk;
     }
+    return pos;
+}
+
+static void forward_stream_input(struct adb_stream *s) {
+    const uint8_t *buf = s->pending_input + s->input_offset;
+    size_t len = s->input_length - s->input_offset;
+    size_t consumed = s->kind == STREAM_SHELL_V2
+        ? handle_shell_v2_wrte(s, buf, len) : (size_t)write_child_input(s, buf, len);
+    s->input_offset += consumed;
+    if (s->input_offset == s->input_length) {
+        free(s->pending_input);
+        s->pending_input = NULL;
+        send_pkt(A_OKAY, s->local_id, s->remote_id, NULL, 0);
+    }
 }
 
 static void handle_ep2_packet(void) {
-    struct adb_msg m;
-    if (read_exact(g_ep2_pipe[0], &m, sizeof(m)) < 0) {
+    struct adb_msg m = {0};
+    if (read_exact(g_ep2_pipe[0], &m, sizeof(m)) < 0 ||
+        m.magic != (m.command ^ UINT32_MAX) || m.data_length > MAX_PAYLOAD) {
+        fprintf(stderr, "ADB transport header lost or invalid: %08x %u %08x\n",
+                m.command, m.data_length, m.magic);
+        g_transport_failed = 1;
         close_endpoints();
         set_adb_state("Disconnected");
         return;
@@ -549,43 +715,70 @@ static void handle_ep2_packet(void) {
 
     uint8_t *payload = NULL;
     if (m.data_length > 0) {
-        if (m.data_length > MAX_PAYLOAD * 2) return;
         payload = malloc(m.data_length + 1);
-        if (!payload) return;
-        if (read_exact(g_ep2_pipe[0], payload, m.data_length) < 0) {
+        if (!payload || read_exact(g_ep2_pipe[0], payload, m.data_length) < 0) {
             free(payload);
+            g_transport_failed = 1;
             close_endpoints();
             set_adb_state("Disconnected");
             return;
         }
         payload[m.data_length] = '\0';
     }
+    if (!g_version && m.command != A_CNXN) {
+        free(payload);
+        return;
+    }
+    if (m.command == A_CNXN ? m.arg0 < A_VERSION : g_version < A_VERSION) {
+        uint32_t sum = 0;
+        for (uint32_t i = 0; i < m.data_length; i++) sum += payload[i];
+        if (sum != m.data_check) {
+            free(payload);
+            g_transport_failed = 1;
+            close_endpoints();
+            set_adb_state("Disconnected");
+            return;
+        }
+    }
 
     switch (m.command) {
         case A_CNXN: {
-            g_host_maxdata = (m.arg1 > 0 && m.arg1 < MAX_PAYLOAD) ? m.arg1 : MAX_PAYLOAD;
-            uint32_t ver = (m.arg0 > 0 && m.arg0 < A_VERSION) ? m.arg0 : A_VERSION;
-            const char *banner = "recovery::ro.product.name=silex;features=shell_v2,cmd";
-            send_pkt(A_CNXN, ver, g_host_maxdata, banner, (uint32_t)strlen(banner) + 1);
-            set_adb_state("Connected");
+            const char banner[] = "recovery::ro.product.name=silex;features=shell_v2;";
+            if (m.arg0 < 0x01000000U || m.arg1 < sizeof(banner)) break;
+            for (int i = 0; i < MAX_STREAMS; i++) close_stream(&g_streams[i], 0);
+            g_host_maxdata = m.arg1 < MAX_PAYLOAD ? m.arg1 : MAX_PAYLOAD;
+            g_version = m.arg0 < A_VERSION ? m.arg0 : A_VERSION;
+            if (send_pkt(A_CNXN, g_version, MAX_PAYLOAD, banner, sizeof(banner) - 1) == 0)
+                set_adb_state("Connected");
             break;
         }
         case A_OPEN:
-            handle_open(m.arg0, payload ? (const char *)payload : "");
+            if (m.arg0 && m.arg1 == 0 && payload && payload[m.data_length - 1] == '\0')
+                handle_open(m.arg0, (const char *)payload);
             break;
         case A_WRTE: {
             struct adb_stream *s = find_stream(m.arg1, m.arg0);
-            if (s && payload && m.data_length > 0) {
-                if (s->kind == STREAM_SHELL_V2)
-                    handle_shell_v2_wrte(s, payload, m.data_length);
-                else if (s->fd_in >= 0)
-                    write_exact(s->fd_in, payload, m.data_length);
+            if (m.arg0 && s && s->pending_input) {
+                close_stream(s, 1);
+            } else if (m.arg0 && s && payload) {
+                s->pending_input = payload;
+                s->input_offset = 0;
+                s->input_length = m.data_length;
+                payload = NULL;
+                forward_stream_input(s);
+            } else if (m.arg0 && s) {
                 send_pkt(A_OKAY, s->local_id, s->remote_id, NULL, 0);
             }
             break;
         }
-        case A_OKAY:
+        case A_OKAY: {
+            struct adb_stream *s = m.arg0 ? find_stream(m.arg1, m.arg0) : NULL;
+            if (s && s->awaiting_okay) {
+                s->awaiting_okay = 0;
+                if (s->exit_sent) close_stream(s, 1);
+            }
             break;
+        }
         case A_CLSE: {
             struct adb_stream *s = find_stream(m.arg1, m.arg0);
             if (s) close_stream(s, 1);
@@ -605,15 +798,20 @@ static void handle_ep0_events(void) {
     for (int i = 0; i < n; i++) {
         switch (ev[i].type) {
             case FUNCTIONFS_ENABLE:
-                if (g_ep1 < 0) g_ep1 = open(ADB_FFS_DIR "/ep1", O_WRONLY);
-                if (g_ep2 < 0) g_ep2 = open(ADB_FFS_DIR "/ep2", O_RDONLY);
+                if (g_ep1 < 0) g_ep1 = open(ADB_FFS_DIR "/ep1", O_WRONLY | O_CLOEXEC);
+                if (g_ep2 < 0) g_ep2 = open(ADB_FFS_DIR "/ep2", O_RDONLY | O_CLOEXEC);
                 if (g_ep1 >= 0 && g_ep2 >= 0 && !g_ep2_thread_running) {
-                    if (pipe(g_ep2_pipe) == 0 &&
+                    if (pipe2(g_ep2_pipe, O_CLOEXEC) == 0 &&
                         pthread_create(&g_ep2_thread, NULL, ep2_reader_fn, NULL) == 0) {
                         g_ep2_thread_running = 1;
                     }
                 }
-                set_adb_state((g_ep1 >= 0 && g_ep2 >= 0 && g_ep2_thread_running) ? "Ready" : "Error");
+                if (g_ep2_thread_running) {
+                    set_adb_state("Ready");
+                } else {
+                    close_endpoints();
+                    set_adb_state("Error");
+                }
                 break;
             case FUNCTIONFS_DISABLE:
             case FUNCTIONFS_UNBIND:
@@ -631,36 +829,62 @@ static void handle_ep0_events(void) {
     }
 }
 
-static void forward_stream_output(struct adb_stream *s) {
+static void forward_stream_output(struct adb_stream *s, int *fd, uint8_t channel) {
     uint8_t buf[16384];
     size_t offset = (s->kind == STREAM_SHELL_V2) ? 5 : 0;
-    ssize_t r = read(s->fd_out, buf + offset, sizeof(buf) - offset);
+    size_t packet_size = g_host_maxdata < sizeof(buf) ? g_host_maxdata : sizeof(buf);
+    ssize_t r = *fd >= 0 ? read(*fd, buf + offset, packet_size - offset) : 0;
     if (r > 0) {
         if (s->kind == STREAM_SHELL_V2) {
             uint32_t len = (uint32_t)r;
-            buf[0] = ID_STDOUT;
+            buf[0] = channel;
             memcpy(buf + 1, &len, 4);
-            send_pkt(A_WRTE, s->local_id, s->remote_id, buf, len + 5);
-        } else {
-            send_pkt(A_WRTE, s->local_id, s->remote_id, buf, (uint32_t)r);
         }
+        if (send_pkt(A_WRTE, s->local_id, s->remote_id, buf, (uint32_t)r + offset) == 0)
+            s->awaiting_okay = 1;
+        else
+            close_endpoints();
         return;
     }
     if (r < 0 && (errno == EAGAIN || errno == EINTR)) return;
 
-    /* EOF or error: send exit packet for shell_v2 and close stream */
-    int status = 0;
-    if (s->pid > 0) waitpid(s->pid, &status, 0);
-    s->pid = -1;
+    if (*fd >= 0) {
+        if (*fd == s->fd_in) s->fd_in = -1;
+        close(*fd);
+        *fd = -1;
+    }
+    if (!s->child_exited || s->fd_out >= 0 || s->fd_err >= 0) return;
     if (s->kind == STREAM_SHELL_V2) {
         uint8_t exit_pkt[6];
         uint32_t one = 1;
         exit_pkt[0] = ID_EXIT;
         memcpy(exit_pkt + 1, &one, 4);
-        exit_pkt[5] = WIFEXITED(status) ? (uint8_t)WEXITSTATUS(status) : 1;
-        send_pkt(A_WRTE, s->local_id, s->remote_id, exit_pkt, 6);
+        exit_pkt[5] = WIFEXITED(s->child_status) ? WEXITSTATUS(s->child_status)
+            : 128 + WTERMSIG(s->child_status);
+        if (send_pkt(A_WRTE, s->local_id, s->remote_id, exit_pkt, sizeof(exit_pkt)) < 0) {
+            close_endpoints();
+            return;
+        }
+        s->awaiting_okay = 1;
+        s->exit_sent = 1;
+        return;
     }
     close_stream(s, 1);
+}
+
+static void reap_children(void) {
+    int status;
+    pid_t pid;
+    while ((pid = waitpid(-1, &status, WNOHANG)) > 0) {
+        for (int i = 0; i < MAX_STREAMS; i++) {
+            struct adb_stream *s = &g_streams[i];
+            if (s->active && s->pid == pid) {
+                s->child_status = status;
+                s->child_exited = 1;
+                break;
+            }
+        }
+    }
 }
 
 int main(void) {
@@ -674,10 +898,12 @@ int main(void) {
         set_adb_state("Error");
         return 1;
     }
+    set_adb_state("Listening");
 
-    for (;;) {
-        struct pollfd pfds[2 + MAX_STREAMS];
-        int map_idx[2 + MAX_STREAMS];
+    while (!g_transport_failed) {
+        struct pollfd pfds[2 + 3 * MAX_STREAMS];
+        int map_idx[2 + 3 * MAX_STREAMS];
+        int channel[2 + 3 * MAX_STREAMS];
         int nfds = 0;
 
         pfds[nfds] = (struct pollfd){ .fd = g_ep0, .events = POLLIN };
@@ -688,8 +914,22 @@ int main(void) {
             map_idx[nfds++] = -2;
         }
         for (int i = 0; i < MAX_STREAMS; i++) {
-            if (g_streams[i].active && g_streams[i].fd_out >= 0) {
-                pfds[nfds] = (struct pollfd){ .fd = g_streams[i].fd_out, .events = POLLIN };
+            struct adb_stream *s = &g_streams[i];
+            if (!s->active) continue;
+            if (s->pending_input && s->fd_in >= 0) {
+                pfds[nfds] = (struct pollfd){ .fd = s->fd_in, .events = POLLOUT };
+                channel[nfds] = ID_STDIN;
+                map_idx[nfds++] = i;
+            }
+            if (s->awaiting_okay) continue;
+            if (s->fd_out >= 0) {
+                pfds[nfds] = (struct pollfd){ .fd = s->fd_out, .events = POLLIN };
+                channel[nfds] = ID_STDOUT;
+                map_idx[nfds++] = i;
+            }
+            if (s->fd_err >= 0) {
+                pfds[nfds] = (struct pollfd){ .fd = s->fd_err, .events = POLLIN };
+                channel[nfds] = ID_STDERR;
                 map_idx[nfds++] = i;
             }
         }
@@ -699,14 +939,36 @@ int main(void) {
             if (errno == EINTR) continue;
             break;
         }
+        reap_children();
         for (int i = 0; i < nfds; i++) {
-            if (!(pfds[i].revents & (POLLIN | POLLHUP | POLLERR))) continue;
-            if (map_idx[i] == -1) handle_ep0_events();
-            else if (map_idx[i] == -2) handle_ep2_packet();
-            else forward_stream_output(&g_streams[map_idx[i]]);
+            if (!(pfds[i].revents & (POLLIN | POLLOUT | POLLHUP | POLLERR))) continue;
+            if (map_idx[i] == -1) {
+                handle_ep0_events();
+                break;
+            }
+            if (map_idx[i] == -2) {
+                handle_ep2_packet();
+                break;
+            }
+            struct adb_stream *s = &g_streams[map_idx[i]];
+            if (!s->active) continue;
+            if (channel[i] == ID_STDIN && s->pending_input)
+                forward_stream_input(s);
+            else if (!s->awaiting_okay && channel[i] == ID_STDOUT)
+                forward_stream_output(s, &s->fd_out, ID_STDOUT);
+            else if (!s->awaiting_okay && channel[i] == ID_STDERR)
+                forward_stream_output(s, &s->fd_err, ID_STDERR);
+            if (!g_version) break;
+        }
+        for (int i = 0; g_version && i < MAX_STREAMS; i++) {
+            struct adb_stream *s = &g_streams[i];
+            if (s->active && s->pending_input && s->fd_in < 0)
+                forward_stream_input(s);
+            if (s->active && !s->awaiting_okay && s->child_exited && s->fd_out < 0 && s->fd_err < 0)
+                forward_stream_output(s, &s->fd_out, ID_STDOUT);
         }
     }
     close_endpoints();
     if (g_ep0 >= 0) close(g_ep0);
-    return 0;
+    return g_transport_failed ? 1 : 0;
 }

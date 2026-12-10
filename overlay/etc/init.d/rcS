@@ -6,7 +6,7 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 TZ='CST-8'
 export PATH TZ
 
-RECOVERY_VERSION="0.1.2"
+RECOVERY_VERSION="0.1.3"
 LOG=/tmp/recovery.log
 PERSIST_LOG=""
 
@@ -148,6 +148,38 @@ setup_gadget() {
         ln -sf "$G/functions/acm.usb0" "$G/configs/c.1/" 2>/dev/null || true
     fi
 
+    # FunctionFS must publish its descriptors before the USB gadget binds.
+    adb_pid=
+    adb_ffs=/dev/usb-ffs/adb
+    if [ -x /sbin/silex-adbd ] && mkdir -p "$adb_ffs" "$G/functions/ffs.adb" &&
+        mount -t functionfs adb "$adb_ffs"; then
+        rm -f /run/adb_state
+        /sbin/silex-adbd >/run/silex-adbd.log 2>&1 &
+        adb_pid=$!
+        for attempt in 1 2 3 4 5; do
+            [ "$(cat /run/adb_state 2>/dev/null)" = Listening ] && break
+            kill -0 "$adb_pid" 2>/dev/null || break
+            sleep 1
+        done
+        if [ "$(cat /run/adb_state 2>/dev/null)" = Listening ] &&
+            ln -s "$G/functions/ffs.adb" "$G/configs/c.1/"; then
+            echo "NCM+ACM+ADB" > "$G/configs/c.1/strings/0x409/configuration"
+            if [ -d "$G/os_desc" ]; then
+                echo 0x01 > "$G/os_desc/b_vendor_code"
+                echo MSFT100 > "$G/os_desc/qw_sign"
+                ln -s "$G/configs/c.1" "$G/os_desc/"
+                echo 1 > "$G/os_desc/use"
+            fi
+        else
+            warn "ADB FunctionFS setup failed; continuing with NCM+ACM"
+            kill "$adb_pid" 2>/dev/null || true
+            wait "$adb_pid" 2>/dev/null || true
+            umount "$adb_ffs" || true
+            rmdir "$G/functions/ffs.adb" 2>/dev/null || true
+            adb_pid=
+        fi
+    fi
+
     log "setup_gadget: waiting for UDC"
     UDC=""
     i=0
@@ -161,8 +193,54 @@ setup_gadget() {
         warn "no UDC found"
         return 1
     fi
-    echo "$UDC" > "$G/UDC" 2>/dev/null || { warn "UDC bind failed"; return 1; }
-    log "gadget bound: $UDC (NCM+ACM)"
+    if ! echo "$UDC" > "$G/UDC" 2>/dev/null; then
+        [ -n "$adb_pid" ] || { warn "UDC bind failed"; return 1; }
+        warn "UDC bind with ADB failed; retrying with NCM+ACM"
+        rm -f "$G/os_desc/c.1" "$G/configs/c.1/ffs.adb"
+        [ ! -e "$G/os_desc/use" ] || echo 0 > "$G/os_desc/use"
+        kill "$adb_pid" 2>/dev/null || true
+        wait "$adb_pid" 2>/dev/null || true
+        umount "$adb_ffs" || true
+        rmdir "$G/functions/ffs.adb" 2>/dev/null || true
+        adb_pid=
+        echo "NCM+ACM" > "$G/configs/c.1/strings/0x409/configuration"
+        echo "$UDC" > "$G/UDC" 2>/dev/null || { warn "UDC bind failed"; return 1; }
+    fi
+    log "gadget bound: $UDC ($(cat "$G/configs/c.1/strings/0x409/configuration"))"
+    if [ -n "$adb_pid" ]; then
+        (
+            for restart in 1 2 3; do
+                while kill -0 "$adb_pid" 2>/dev/null &&
+                    ! grep -q ' Z ' "/proc/$adb_pid/stat" 2>/dev/null; do
+                    sleep 1
+                done
+                wait "$adb_pid" 2>/dev/null || true
+                warn "ADB exited; rebinding USB (attempt $restart)"
+                echo "" > "$G/UDC" 2>/dev/null || true
+                rm -f /run/adb_state
+                /sbin/silex-adbd >/run/silex-adbd.log 2>&1 &
+                adb_pid=$!
+                for attempt in 1 2 3 4 5; do
+                    [ "$(cat /run/adb_state 2>/dev/null)" = Listening ] && break
+                    sleep 1
+                done
+                echo "$UDC" > "$G/UDC" 2>/dev/null || true
+            done
+            while kill -0 "$adb_pid" 2>/dev/null &&
+                ! grep -q ' Z ' "/proc/$adb_pid/stat" 2>/dev/null; do
+                sleep 1
+            done
+            wait "$adb_pid" 2>/dev/null || true
+            warn "ADB repeatedly failed; restoring NCM+ACM"
+            echo "" > "$G/UDC"
+            rm -f "$G/os_desc/c.1" "$G/configs/c.1/ffs.adb"
+            [ ! -e "$G/os_desc/use" ] || echo 0 > "$G/os_desc/use"
+            umount "$adb_ffs" 2>/dev/null || true
+            rmdir "$G/functions/ffs.adb" 2>/dev/null || true
+            echo "NCM+ACM" > "$G/configs/c.1/strings/0x409/configuration"
+            echo "$UDC" > "$G/UDC"
+        ) </dev/null >>"$LOG" 2>&1 &
+    fi
     (
         j=0
         while [ "$j" -lt 60 ]; do

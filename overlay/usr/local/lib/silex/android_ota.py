@@ -1,7 +1,8 @@
 """Install full Redmi 9A BLOCK OTAs from Silex Recovery."""
 
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
+import fcntl
 import hashlib
 import os
 from pathlib import Path
@@ -284,7 +285,22 @@ def open_device(stack, label, index, capacity, write=False):
     return stack.enter_context(os.fdopen(fd, "r+b" if write else "rb", buffering=0))
 
 
+@contextmanager
+def installation_lock():
+    with open("/run/silex-flash.lock", "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError("Another package check or installation is already running") from None
+        yield
+
+
 def run_archive(archive, check, replace_super, format_data=False):
+    with installation_lock():
+        return _run_archive(archive, check, replace_super, format_data)
+
+
+def _run_archive(archive, check, replace_super, format_data=False):
     started = monotonic()
     prefix, partitions, ranges = validate_archive(archive, format_data)
     vendor = next(part for part in partitions if part.name == "vendor")
@@ -327,7 +343,8 @@ def install_archive(archive, replace_super, format_data, prefix, partitions, ran
             require(shutil.which("mkfs.f2fs"), "Recovery does not contain mkfs.f2fs")
             with ExitStack() as probe:
                 userdata = open_device(probe, "userdata", 41, None, write=True)
-                require(os.fstat(archive.fp.fileno()).st_dev != os.fstat(userdata.fileno()).st_rdev,
+                require(getattr(archive.fp, "sideload_source", False) or
+                        os.fstat(archive.fp.fileno()).st_dev != os.fstat(userdata.fileno()).st_rdev,
                         "Move the OTA ZIP off userdata before formatting")
 
         for part in partitions:

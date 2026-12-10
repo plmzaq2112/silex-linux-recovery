@@ -308,7 +308,7 @@ static void draw_home(void) {
     /* Header */
     fill_rect(24, 52, g_fb.w - 48, 108, C_CARD);
     draw_border(24, 52, g_fb.w - 48, 108, 2, C_BORDER);
-    draw_text(44, 62, "SILEX RECOVERY v0.1.0", 1, C_ACCENT, 0, 0);
+    draw_text(44, 62, "SILEX RECOVERY v0.1.3", 1, C_ACCENT, 0, 0);
     struct utsname uts;
     uname(&uts);
     char sub[160];

@@ -1,0 +1,37 @@
+#!/usr/bin/python3
+"""Arm one USB sideload session and report the Recovery installation result."""
+import argparse
+import fcntl
+import json
+from pathlib import Path
+import time
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--check", action="store_true")
+parser.add_argument("--replace-super", action="store_true")
+parser.add_argument("--format-data", action="store_true")
+options = parser.parse_args()
+state = Path("/run/silex-sideload")
+state.mkdir(exist_ok=True)
+with (state / "command.lock").open("a") as lock:
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        parser.exit(1, "A sideload session is already waiting or active.\n")
+    if (state / "active.json").exists():
+        parser.exit(1, "A sideload installation is still active.\n")
+    for name in ("result.json", "install.log"):
+        (state / name).unlink(missing_ok=True)
+    (state / "request.tmp").write_text(json.dumps(vars(options)))
+    (state / "request.tmp").replace(state / "request.json")
+    print("On the computer, run: adb sideload ROM.zip", flush=True)
+    print("Installation log: /run/silex-sideload/install.log", flush=True)
+    try:
+        while not (state / "result.json").exists():
+            time.sleep(0.25)
+        result = json.loads((state / "result.json").read_text())
+        print((state / "install.log").read_text(), end="", flush=True)
+        if not result["success"]:
+            parser.exit(1, result.get("error", "Sideload failed") + "\n")
+    finally:
+        (state / "request.json").unlink(missing_ok=True)

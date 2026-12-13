@@ -39,6 +39,7 @@ class SideloadTests(unittest.TestCase):
         payload = b"x" * 70000
         with zipfile.ZipFile(package, "w") as archive:
             archive.writestr("boot.img", payload)
+            archive.writestr("META-INF/com/android/metadata", "ota-type=BLOCK\npre-device=dandelion\n")
         data = package.getvalue()
         script = """
 import pathlib, subprocess, sys, time
@@ -80,6 +81,7 @@ sys.exit(result)
                 self.assertEqual(process.wait(timeout=5), 0)
                 self.assertTrue(json.loads((state / "result.json").read_text())["success"])
                 self.assertIn("FORMATTER_OUTPUT", (state / "install.log").read_text())
+                self.assertIn("Device: dandelion", (state / "install.log").read_text())
             finally:
                 if process.poll() is None:
                     process.kill()

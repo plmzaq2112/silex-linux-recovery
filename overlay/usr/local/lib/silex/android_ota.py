@@ -17,6 +17,9 @@ import zipfile
 import brotli
 
 from android_lp import BLOCK, SUPER_SIZE, build_layout
+from task_state import task_session, check_cancel, wait_confirmation
+from mount_state import mounts
+from task_progress import Progress
 
 ANDROID_METADATA = "META-INF/com/android/metadata"
 EDIFY = "META-INF/com/google/android/updater-script"
@@ -120,7 +123,7 @@ def validate_archive(archive, format_data=False):
     if clean_actions:
         require(format_data, "OTA preserves add-ons or clears caches. Use --format-data for a clean install.")
         edify = "\n".join(line for line in lines if line.strip() not in clean_actions)
-        print("Clean install: skipping OTA add-on migration and cache cleanup because userdata will be formatted.",
+        print("Clean-install validation: OTA add-on migration and cache cleanup are excluded.",
               flush=True)
     expressions = re.sub(r'"(?:\\.|[^"\\])*"|#[^\n]*', "", edify)
     allowed = {"assert", "getprop", "abort", "ui_print", "show_progress", "set_progress",
@@ -152,7 +155,7 @@ def validate_archive(archive, format_data=False):
     return prefix, partitions, transfers
 
 
-def copy_blocks(archive, name, ranges, output=None, base=0):
+def copy_blocks(archive, name, ranges, output=None, base=0, progress=None):
     """Stream and hash the Brotli payload in its declared transfer order."""
     decoder = brotli.Decompressor()
     digest = hashlib.sha256()
@@ -179,6 +182,8 @@ def copy_blocks(archive, name, ranges, output=None, base=0):
                 data = data[length:]
                 offset += length
                 remaining -= length
+                if progress is not None:
+                    progress.advance(length)
                 if not remaining:
                     offset, remaining = next(range_iter, (0, 0))
     require(decoder.is_finished() and remaining == 0, f"{name}: incomplete payload")
@@ -194,7 +199,7 @@ def write_all(output, data):
         data = data[count:]
 
 
-def digest_ranges(device, base, ranges):
+def digest_ranges(device, base, ranges, progress=None):
     digest = hashlib.sha256()
     for offset, length in ranges:
         device.seek(base + offset)
@@ -204,12 +209,16 @@ def digest_ranges(device, base, ranges):
                 raise OSError("short read from Android target")
             digest.update(data)
             length -= len(data)
+            if progress is not None:
+                progress.advance(len(data))
     return digest.digest()
 
 
-def stream_image(source, target):
+def stream_image(source, target, progress=None):
     while chunk := source.read(len(ZERO)):
         write_all(target, chunk)
+        if progress is not None:
+            progress.advance(len(chunk))
 
 
 def check_vendor(archive, image, format_data):
@@ -296,13 +305,14 @@ def installation_lock():
 
 
 def run_archive(archive, check, replace_super, format_data=False):
-    with installation_lock():
+    with installation_lock(), task_session("check" if check else "install", getattr(archive, "filename", "Android ZIP")):
         return _run_archive(archive, check, replace_super, format_data)
 
 
 def _run_archive(archive, check, replace_super, format_data=False):
     started = monotonic()
     prefix, partitions, ranges = validate_archive(archive, format_data)
+    check_cancel()
     vendor = next(part for part in partitions if part.name == "vendor")
     with tempfile.TemporaryDirectory(prefix="silex-ota-") as temp:
         vendor_image = Path(temp) / "vendor.img"
@@ -310,24 +320,48 @@ def _run_archive(archive, check, replace_super, format_data=False):
                 "Not enough temporary space to check vendor for Recovery restore actions")
         with vendor_image.open("w+b", buffering=0) as target:
             target.truncate(vendor.size)
-            copy_blocks(archive, "vendor.new.dat.br", ranges["vendor"], target)
+            copy_blocks(archive, "vendor.new.dat.br", ranges["vendor"], target,
+                        progress=Progress("vendor", "PREFLIGHT", sum(length for _, length in ranges["vendor"])))
         check_vendor(archive, vendor_image, format_data)
         with vendor_image.open("rb") as source:
             vendor_digest = hashlib.file_digest(source, "sha256").digest()
         expected = {"vendor": vendor_digest}
         for part in partitions:
             if part.name != "vendor":
-                expected[part.name] = copy_blocks(archive, part.name + ".new.dat.br", ranges[part.name])
+                expected[part.name] = copy_blocks(archive, part.name + ".new.dat.br", ranges[part.name],
+                    progress=Progress(part.name, "PREFLIGHT", sum(length for _, length in ranges[part.name])))
             print(f"Verified {part.name} ({part.size:,} bytes)", flush=True)
+            check_cancel()
         for label in IMAGES:
             with archive.open(label + ".img") as source:
                 expected[label] = hashlib.file_digest(source, "sha256").digest()
         print(f"Package preflight passed in {monotonic() - started:.1f}s.", flush=True)
         if not check:
+            check_cancel()
+            if os.environ.get("SILEX_REQUIRE_CONFIRM") == "1":
+                wait_confirmation()
             install_archive(archive, replace_super, format_data, prefix, partitions, ranges, vendor_image, expected)
 
 
+def prepare_userdata_format(archive):
+    with ExitStack() as probe:
+        userdata = open_device(probe, "userdata", 41, None)
+        info = os.fstat(userdata.fileno())
+        require(getattr(archive.fp, "sideload_source", False) or
+                os.fstat(archive.fp.fileno()).st_dev != info.st_rdev,
+                "Move the OTA ZIP off userdata before formatting")
+        number = f"{os.major(info.st_rdev)}:{os.minor(info.st_rdev)}"
+    for path in sorted({path for path, _ in mounts(number)}, key=len, reverse=True):
+        print(f"Preparing write targets: unmount userdata from {path}", flush=True)
+        subprocess.run(["umount", path], check=True)
+    require(not mounts(number), "userdata is still mounted; formatting is unavailable")
+
+
 def install_archive(archive, replace_super, format_data, prefix, partitions, ranges, vendor_image, expected):
+    require(not any(Path("/dev/mapper").glob("silex-files-*")),
+            "Unmount OS in Files before installing Android")
+    if format_data:
+        prepare_userdata_format(archive)
     write_seconds = read_seconds = format_seconds = 0.0
     with ExitStack() as stack:
         recovery = open_device(stack, "recovery", 2, 64 << 20)
@@ -355,14 +389,16 @@ def install_archive(archive, replace_super, format_data, prefix, partitions, ran
                 transfer = [(0, part.size)]
                 super_device.seek(part.offset)
                 with vendor_image.open("rb") as source:
-                    stream_image(source, super_device)
+                    stream_image(source, super_device, Progress(part.name, "WRITING", part.size))
             else:
                 fill_gaps(super_device, part, transfer)
-                digest = copy_blocks(archive, part.name + ".new.dat.br", transfer, super_device, part.offset)
+                digest = copy_blocks(archive, part.name + ".new.dat.br", transfer, super_device, part.offset,
+                                     Progress(part.name, "WRITING", sum(length for _, length in transfer)))
                 require(digest == expected[part.name], f"{part.name}: payload changed after preflight")
             os.fsync(super_device.fileno())
             written = monotonic()
-            require(digest_ranges(super_device, part.offset, transfer) == expected[part.name],
+            require(digest_ranges(super_device, part.offset, transfer,
+                    Progress(part.name, "VERIFYING", sum(length for _, length in transfer))) == expected[part.name],
                     f"{part.name}: readback mismatch")
             checked = monotonic()
             write_seconds += written - started
@@ -393,10 +429,11 @@ def install_archive(archive, replace_super, format_data, prefix, partitions, ran
             started = monotonic()
             name = label + ".img"
             with archive.open(name) as source:
-                stream_image(source, target)
+                stream_image(source, target, Progress(label, "WRITING", archive.getinfo(name).file_size))
             os.fsync(target.fileno())
             written = monotonic()
-            require(digest_ranges(target, 0, [(0, archive.getinfo(name).file_size)]) == expected[label],
+            require(digest_ranges(target, 0, [(0, archive.getinfo(name).file_size)],
+                    Progress(label, "VERIFYING", archive.getinfo(name).file_size)) == expected[label],
                     f"{label}: readback mismatch")
             write_seconds += written - started
             read_seconds += monotonic() - written
@@ -407,6 +444,11 @@ def install_archive(archive, replace_super, format_data, prefix, partitions, ran
 
 
 def main():
+    import signal
+    def interrupted(signum, frame):
+        raise InterruptedError("Android package task was interrupted")
+    for signum in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(signum, interrupted)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="verify a package offline without opening block devices")
     parser.add_argument("--replace-super", action="store_true", help="allow replacing a non-Android system base")

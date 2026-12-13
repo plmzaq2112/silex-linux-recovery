@@ -1,0 +1,13 @@
+*.c text eol=lf
+*.h text eol=lf
+*.py text eol=lf
+*.sh text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
+.gitattributes text eol=lf
+# Unified-diff context and upstream licence text retain their original spacing.
+kernel/patches/*.patch text eol=lf -whitespace
+assets/fonts/*OFL.txt -whitespace
+overlay/usr/share/licenses/** text eol=lf -whitespace
+overlay/etc/init.d/* text eol=lf
+overlay/usr/local/sbin/* text=auto eol=lf

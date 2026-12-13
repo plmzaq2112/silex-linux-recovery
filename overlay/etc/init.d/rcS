@@ -6,7 +6,7 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 TZ='CST-8'
 export PATH TZ
 
-RECOVERY_VERSION="0.1.3"
+RECOVERY_VERSION="0.2.0"
 LOG=/tmp/recovery.log
 PERSIST_LOG=""
 
@@ -28,6 +28,7 @@ mount_pseudofs() {
     mount -t devpts devpts /dev/pts 2>/dev/null || true
     mount -t tmpfs tmpfs /dev/shm 2>/dev/null || true
     mount -t tmpfs tmpfs /run 2>/dev/null || true
+    printf '%s\n' "$RECOVERY_VERSION" > /run/recovery-version
     mount -t tmpfs tmpfs /tmp 2>/dev/null || true
     mount -t configfs none /sys/kernel/config 2>/dev/null || true
     mount -t pstore pstore /sys/fs/pstore 2>/dev/null || true
@@ -339,7 +340,7 @@ setup_persistent_log() {
     for spec in \
         "/mnt/data|/dev/disk/by-partlabel/userdata /dev/block/by-name/userdata /dev/mmcblk0p41" \
         "/mnt/cache|/dev/disk/by-partlabel/cache /dev/block/by-name/cache /dev/mmcblk0p40" \
-        "/mnt/metadata|/dev/disk/by-partlabel/metadata /dev/block/by-name/metadata /dev/mmcblk0p13"; do
+        "/mnt/metadata|/dev/disk/by-partlabel/metadata /dev/block/by-name/metadata /dev/mmcblk0p14"; do
         mp="${spec%%|*}"
         devs="${spec#*|}"
         info=$(try_mount "$mp" $devs) || continue

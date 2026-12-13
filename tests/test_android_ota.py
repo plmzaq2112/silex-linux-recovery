@@ -7,7 +7,9 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, Mock, call
+from types import SimpleNamespace
+import os
 import zipfile
 
 import brotli
@@ -18,6 +20,26 @@ from android_lp import BLOCK, build_layout
 
 
 class AndroidOtaTests(unittest.TestCase):
+    def test_format_preparation_refuses_zip_on_userdata_before_unmount(self):
+        archive = SimpleNamespace(fp=SimpleNamespace(sideload_source=False, fileno=lambda: 12))
+        with patch.object(ota, "open_device", return_value=SimpleNamespace(fileno=lambda: 11)), \
+             patch.object(ota.os, "fstat", side_effect=[SimpleNamespace(st_rdev=99), SimpleNamespace(st_dev=99)]), \
+             patch.object(ota, "mounts") as mounted, patch.object(ota.subprocess, "run") as run:
+            with self.assertRaisesRegex(ValueError, "Move the OTA ZIP off userdata"):
+                ota.prepare_userdata_format(archive)
+            mounted.assert_not_called()
+            run.assert_not_called()
+
+    def test_format_preparation_unmounts_device_aliases_for_sideload(self):
+        archive = SimpleNamespace(fp=SimpleNamespace(sideload_source=True))
+        number = os.makedev(179, 41)
+        with patch.object(ota, "open_device", return_value=SimpleNamespace(fileno=lambda: 11)), \
+             patch.object(ota.os, "fstat", return_value=SimpleNamespace(st_rdev=number)), \
+             patch.object(ota, "mounts", side_effect=[[('/mnt/data', ['rw']), ('/mnt/data/bind', ['rw'])], []]), \
+             patch.object(ota.subprocess, "run") as run:
+            ota.prepare_userdata_format(archive)
+            self.assertEqual(run.call_args_list, [call(["umount", "/mnt/data/bind"], check=True), call(["umount", "/mnt/data"], check=True)])
+
     def test_brotli_drains_pending_output_at_end_of_stream(self):
         data = bytes(5 * 1024 * 1024)
         package = io.BytesIO()
@@ -44,23 +66,43 @@ class AndroidOtaTests(unittest.TestCase):
     def test_restart_after_interrupted_boot_write(self):
         self.check_interrupted_install("boot")
 
+    def test_format_failure_keeps_boot_and_recovery_then_allows_retry(self):
+        self.check_interrupted_install("format")
+
+    def test_bad_readback_keeps_boot_and_recovery_then_allows_retry(self):
+        self.check_interrupted_install("readback")
+
+    def test_retry_after_each_logical_partition_write_failure(self):
+        for name in sorted(ota.DYNAMIC):
+            with self.subTest(partition=name):
+                self.check_interrupted_install(name)
+
+    def test_retry_after_each_other_physical_image_write_failure(self):
+        for name in ota.IMAGES:
+            if name != "boot":
+                with self.subTest(partition=name):
+                    self.check_interrupted_install(name)
+
     def check_interrupted_install(self, interrupted_target):
         # Run the production write loop against regular files, with a torn
         # write injected at a specific offset. No device paths are opened.
         with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()):
             directory = Path(temp)
-            prefix, partitions = build_layout("main", 2 * BLOCK, {"system": BLOCK, "vendor": BLOCK})
-            payloads = {name: (name.encode() * BLOCK)[:BLOCK] for name in ("system", "vendor", *ota.IMAGES)}
+            dynamic = ["system", "vendor", "product", "odm", "system_ext"]
+            prefix, partitions = build_layout("main", len(dynamic) * BLOCK, {name: BLOCK for name in dynamic})
+            payloads = {name: (name.encode() * BLOCK)[:BLOCK] for name in (*dynamic, *ota.IMAGES)}
             expected = {name: hashlib.sha256(data).digest() for name, data in payloads.items()}
             vendor = directory / "vendor-payload"
             vendor.write_bytes(payloads["vendor"])
             package = directory / "package.zip"
             with zipfile.ZipFile(package, "w") as archive:
-                archive.writestr("system.new.dat.br", brotli.compress(payloads["system"]))
+                for name in dynamic:
+                    if name != "vendor":
+                        archive.writestr(name + ".new.dat.br", brotli.compress(payloads[name]))
                 for name in ota.IMAGES:
                     archive.writestr(name + ".img", payloads[name])
 
-            fixtures = {name: directory / name for name in ("super", "recovery", *ota.IMAGES)}
+            fixtures = {name: directory / name for name in ("super", "recovery", "userdata", *ota.IMAGES)}
             for file in fixtures.values():
                 file.write_bytes(b"original".ljust(BLOCK, b"\0"))
             with fixtures["recovery"].open("r+b") as recovery:
@@ -77,21 +119,54 @@ class AndroidOtaTests(unittest.TestCase):
                 return stack.enter_context(fixtures[label].open("r+b" if write else "rb", buffering=0))
 
             original_write = ota.write_all
+            corrupt_readback = interrupted_target == "readback"
 
             def interrupted_write(target, data):
+                nonlocal corrupt_readback
+                if corrupt_readback and Path(target.name).name == "super" and target.tell() == partitions[0].offset:
+                    offset = target.tell()
+                    original_write(target, data)
+                    end = target.tell()
+                    target.seek(offset)
+                    original_write(target, b"\xff")
+                    target.seek(end)
+                    corrupt_readback = False
+                    return
                 if Path(target.name).name == interrupted_target and target.tell() == 0:
                     original_write(target, data[:len(data) // 2])
                     raise OSError("simulated interruption after a partial write")
+                if interrupted_target in dynamic and Path(target.name).name == "super" and target.tell() == next(part.offset for part in partitions if part.name == interrupted_target):
+                    original_write(target, data[:len(data) // 2])
+                    raise OSError("simulated interruption during logical partition write")
                 original_write(target, data)
 
-            ranges = {"system": [(0, BLOCK)], "vendor": [(0, BLOCK)]}
-            with zipfile.ZipFile(package) as archive, patch.object(ota, "open_device", open_fixture):
-                args = archive, True, False, prefix, partitions, ranges, vendor, expected
+            ranges = {name: [(0, BLOCK)] for name in dynamic}
+            format_pending_failure = interrupted_target == "format"
+            def format_fixture(command, **kwargs):
+                nonlocal format_pending_failure
+                self.assertEqual(command[0], "mkfs.f2fs")
+                if format_pending_failure:
+                    format_pending_failure = False
+                    with fixtures["userdata"].open("r+b") as output:
+                        output.seek(1024)
+                        output.write(b"bad!")
+                    raise OSError("simulated interruption during format")
+                with fixtures["userdata"].open("r+b") as output:
+                    output.seek(1024)
+                    output.write(b"\x10\x20\xf5\xf2")
+                return SimpleNamespace(returncode=0)
+            with zipfile.ZipFile(package) as archive, patch.object(ota, "open_device", open_fixture), \
+                 patch.object(ota, "prepare_userdata_format"), \
+                 patch.object(ota.shutil, "which", return_value="/fixture/mkfs.f2fs"), \
+                 patch.object(ota.subprocess, "run", side_effect=format_fixture):
+                args = archive, True, interrupted_target == "format", prefix, partitions, ranges, vendor, expected
                 with patch.object(ota, "write_all", interrupted_write):
-                    with self.assertRaisesRegex(OSError, "simulated interruption"):
+                    expected_error = ValueError if interrupted_target == "readback" else OSError
+                    expected_message = "readback mismatch" if interrupted_target == "readback" else "simulated interruption"
+                    with self.assertRaisesRegex(expected_error, expected_message):
                         ota.install_archive(*args)
                 self.assertEqual(recovery_before, recovery_hash())
-                if interrupted_target == "super":
+                if interrupted_target != "boot":
                     self.assertTrue(fixtures["boot"].read_bytes().startswith(b"original"))
                 ota.install_archive(*args)
 

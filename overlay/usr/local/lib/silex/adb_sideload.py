@@ -7,6 +7,7 @@ from pathlib import Path
 import signal
 import sys
 import zipfile
+from package_info import describe, report
 from collections import OrderedDict
 
 from android_ota import run_archive
@@ -100,6 +101,10 @@ def main():
         return 1
     try:
         options = json.loads(active.read_text())
+        if options.get("task_id"):
+            os.environ["SILEX_TASK_ID"] = options["task_id"]
+        if options.get("require_confirm"):
+            os.environ["SILEX_REQUIRE_CONFIRM"] = "1"
         size, block_size = map(int, sys.argv[1:])
         with log_path.open("a", buffering=1) as log, contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
             os.dup2(log.fileno(), 1)
@@ -109,6 +114,7 @@ def main():
             print(f"ADB sideload connected: {size} bytes, {block_size}-byte blocks", flush=True)
             with SideloadFile(protocol_in, protocol_out, size, block_size) as source:
                 with zipfile.ZipFile(source) as archive:
+                    report(describe(archive))
                     run_archive(archive, options["check"], options["replace_super"], options["format_data"])
             result["success"] = True
     except Exception as error:

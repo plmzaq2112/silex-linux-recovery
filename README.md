@@ -2,20 +2,24 @@
 
 Redmi 9A (`dandelion` / MT6762G, A-only) 的原生 Linux 救砖 Recovery，基于 **主线 Linux 7.1 (`mt6765+`)** 与 **Alpine Linux 3.24.4** 最小救援 rootfs 构建，面向手机 Linux（Ubuntu / Alpine / postmarketOS）日常维护与救砖。
 
-## 当前版本 `v0.1.3`
+## 发布准备 `v0.2.0`
 
-`v0.1.3` 加入 USB ADB 和无需 SD 卡的原包 sideload 安装，修复握手、流控、
-shell 退出码和格式化输出污染协议的问题。crDroid 12.10 已通过原包 USB sideload
-全新安装、分区回读和 Recovery 保留校验，并确认进入首次设置或桌面。
+`v0.2.0` 引入新的原生 UI、Files、分区工具、实时 Busy 任务页和安装确认流程。
+Files 可只读访问 Android 主系统，标准本地 ZIP 与无需 SD 卡的 sideload 共用安装器。
+原始 crDroid 12.10 已通过两种入口的全新安装、分区回读和 Recovery 保留校验。
+本轮修复包括 MUSB DMA 释放、触控重绑与首触，以及 ADB 半包导致事件循环阻塞的问题。
+最终候选与发布状态见 [0.2.0 发布说明](docs/RELEASE-0.2.0.md)；尚未发布的候选不等同正式 Release。
 
 ### 主要功能
 - **主线 7.1 精简内核（`7.1.0-dandelion-recovery-a12bbb`）**：8 核 SMP、硬件看门狗（`mtk-wdt`）、`syscon-reboot-mode`（支持重启到 Fastboot / Recovery）、MT6357 PMIC `RTC_BBPU` 硬件断电关机、`pstore/ramoops` 崩溃日志持久化；已关闭未使用的 DRM/GPU、音频、摄像头、WiFi/BT、MT6370 等驱动与 DTB 节点。
 - **原生图形界面（`silex-ui`）**：
-  - 基于 `simplefb`（`/dev/fb0`）与 Terminus `16x32` 点阵字体。
+  - 基于 `simplefb`（`/dev/fb0`），操作界面使用 Inter，终端保留 Terminus 字体。
   - 支持 `fts_ts` 触控与 `mt6779-keypad` / `mtk-pmic-keys` 物理按键。
   - 顶栏显示实时时间（`HH:MM:SS`，`CST-8`）与 `adc-battery` 电量百分比。
-  - 60 秒无操作自动息屏并通过 `/dev/gpiochip0`（GPIO 154）关闭背光，触控或按键唤醒。
-  - 内置 PTY 终端（iOS 布局 + PC 扩展行软键盘，支持退格与 CSI 光标控制）及背景暗化重启弹窗。
+  - 普通页面 30 秒降亮、60 秒息屏；活动 Busy 页仅自动降亮，手动息屏不停止后台任务。
+  - 电源键、双击唤醒；触控丢失时支持按键降级及恢复。
+  - 内置 PTY 终端、软键盘与电源菜单；Files 提供浏览、属性、文本、SHA256 和受控删除/导出。
+  - 实时任务日志、分区字节进度、任务互斥、预检后最终写入确认；boot IMG 必须显式选择目标。
 - **USB 维护通道（`NCM + ACM + ADB`）**：
   - USB 网卡（`usb0`）：`172.16.42.1/24`，`dropbear` SSH 监听 `22` 端口。
   - USB 串口（`ttyGS0`）：插线即可获取 root shell。

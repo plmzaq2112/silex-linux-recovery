@@ -21,7 +21,9 @@
 #include <sys/wait.h>
 #include <sys/syscall.h>
 #include <termios.h>
+#include <time.h>
 #include <unistd.h>
+#include "silex-power.h"
 
 #define ADB_FFS_DIR      "/dev/usb-ffs/adb"
 #define ADB_STATE_PATH   "/run/adb_state"
@@ -95,6 +97,24 @@ static uint32_t g_next_id = 1;
 static uint32_t g_host_maxdata = MAX_PAYLOAD;
 static uint32_t g_version;
 static int g_transport_failed;
+static struct {
+    struct adb_msg header;
+    size_t header_have, payload_have;
+    uint8_t *payload;
+    long long last_activity;
+} g_receive;
+#define PACKET_IDLE_TIMEOUT_MS 5000
+
+static long long adb_monotonic_ms(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+static void reset_receive(void) {
+    free(g_receive.payload);
+    memset(&g_receive, 0, sizeof(g_receive));
+}
 
 static void set_adb_state(const char *state) {
     int fd = open(ADB_STATE_PATH ".tmp", O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -121,18 +141,33 @@ static int write_exact(int fd, const void *buf, size_t len) {
     return 0;
 }
 
+/* Blocking reads are confined to per-service workers, never the USB event loop. */
 static int read_exact(int fd, void *buf, size_t len) {
     uint8_t *p = buf;
     while (len > 0) {
-        ssize_t r = read(fd, p, len);
-        if (r <= 0) {
-            if (r < 0 && errno == EINTR) continue;
-            return -1;
-        }
-        p += r;
-        len -= (size_t)r;
+        ssize_t count = read(fd, p, len);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) return -1;
+        p += count;
+        len -= (size_t)count;
     }
     return 0;
+}
+
+static int read_packet_part(int fd, void *buf, size_t *have, size_t length) {
+    if (*have == length) return 1;
+    struct pollfd event = { .fd = fd, .events = POLLIN };
+    int ready = poll(&event, 1, 0);
+    if (!ready || (ready < 0 && errno == EINTR)) return 0;
+    if (ready < 0) return -1;
+    /* A pipe read returns available bytes, not necessarily the entire frame.
+       There is exactly one reader, so readiness cannot be consumed elsewhere. */
+    ssize_t count = read(fd, (uint8_t *)buf + *have, length - *have);
+    if (count < 0 && (errno == EAGAIN || errno == EINTR)) return 0;
+    if (count <= 0) return -1;
+    *have += (size_t)count;
+    g_receive.last_activity = adb_monotonic_ms();
+    return *have == length ? 1 : 0;
 }
 
 static int send_pkt(uint32_t cmd, uint32_t arg0, uint32_t arg1, const void *data, uint32_t len) {
@@ -350,6 +385,7 @@ static void close_stream(struct adb_stream *s, int send_clse) {
 }
 
 static void close_endpoints(void) {
+    reset_receive();
     for (int i = 0; i < MAX_STREAMS; i++) close_stream(&g_streams[i], 0);
     g_version = 0;
     if (g_ep2_thread_running) {
@@ -447,31 +483,37 @@ static struct adb_stream *find_stream(uint32_t local_id, uint32_t remote_id) {
     return NULL;
 }
 
-static void write_bcb_and_reboot(const char *target) {
+static int prepare_reboot(const char *target) {
     const char *bcb = NULL;
-    const char *mode = NULL;
     if (strcmp(target, "bootloader") == 0 || strcmp(target, "fastboot") == 0)
         bcb = "bootonce-bootloader";
     else if (strcmp(target, "recovery") == 0)
         bcb = "boot-recovery";
-    if (bcb) mode = strcmp(bcb, "boot-recovery") == 0 ? "recovery" : "bootloader";
-
+    if (silex_unmount_storage() < 0) return -1;
     if (bcb) {
         const char *paths[] = { "/dev/disk/by-partlabel/para", "/dev/disk/by-partlabel/misc", NULL };
         for (int i = 0; paths[i]; i++) {
             int fd = open(paths[i], O_RDWR | O_SYNC);
             if (fd >= 0) {
-                char buf[512] = {0};
-                snprintf(buf, sizeof(buf), "%s", bcb);
-                if (write_exact(fd, buf, sizeof(buf)) < 0 || fsync(fd) < 0)
-                    perror("ADB BCB write");
+                int result = silex_bcb_write(fd, bcb);
+                int saved_errno = errno;
                 ioctl(fd, BLKFLSBUF, 0);
                 close(fd);
-                break;
+                errno = saved_errno;
+                return result;
             }
         }
+        errno = ENODEV;
+        return -1;
     }
     sync();
+    return 0;
+}
+
+static void write_bcb_and_reboot(const char *target) {
+    const char *mode = NULL;
+    if (!strcmp(target, "recovery")) mode = "recovery";
+    else if (!strcmp(target, "bootloader") || !strcmp(target, "fastboot")) mode = "bootloader";
     if (mode)
         syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2,
                 LINUX_REBOOT_CMD_RESTART2, mode);
@@ -555,6 +597,7 @@ static void spawn_exec(struct adb_stream *s, const char *cmd, enum stream_kind k
 }
 
 #include "silex-adb-sync.h"
+#include "silex-operation-lock.h"
 
 static void handle_open(uint32_t remote_id, const char *svc) {
     if (strncmp(svc, "reboot:", 7) == 0) {
@@ -564,10 +607,22 @@ static void handle_open(uint32_t remote_id, const char *svc) {
             send_pkt(A_CLSE, 0, remote_id, NULL, 0);
             return;
         }
+        int power_locks[2];
+        if (silex_operation_lock(power_locks) < 0) {
+            send_pkt(A_CLSE, 0, remote_id, NULL, 0);
+            return;
+        }
+        if (prepare_reboot(target) < 0) {
+            perror("ADB reboot preparation");
+            silex_operation_unlock(power_locks);
+            send_pkt(A_CLSE, 0, remote_id, NULL, 0);
+            return;
+        }
         uint32_t lid = g_next_id++;
         send_pkt(A_OKAY, lid, remote_id, NULL, 0);
         send_pkt(A_CLSE, lid, remote_id, NULL, 0);
         write_bcb_and_reboot(svc + 7);
+        silex_operation_unlock(power_locks);
         return;
     }
 
@@ -701,30 +756,7 @@ static void forward_stream_input(struct adb_stream *s) {
     }
 }
 
-static void handle_ep2_packet(void) {
-    struct adb_msg m = {0};
-    if (read_exact(g_ep2_pipe[0], &m, sizeof(m)) < 0 ||
-        m.magic != (m.command ^ UINT32_MAX) || m.data_length > MAX_PAYLOAD) {
-        fprintf(stderr, "ADB transport header lost or invalid: %08x %u %08x\n",
-                m.command, m.data_length, m.magic);
-        g_transport_failed = 1;
-        close_endpoints();
-        set_adb_state("Disconnected");
-        return;
-    }
-
-    uint8_t *payload = NULL;
-    if (m.data_length > 0) {
-        payload = malloc(m.data_length + 1);
-        if (!payload || read_exact(g_ep2_pipe[0], payload, m.data_length) < 0) {
-            free(payload);
-            g_transport_failed = 1;
-            close_endpoints();
-            set_adb_state("Disconnected");
-            return;
-        }
-        payload[m.data_length] = '\0';
-    }
+static void dispatch_ep2_packet(struct adb_msg m, uint8_t *payload) {
     if (!g_version && m.command != A_CNXN) {
         free(payload);
         return;
@@ -788,6 +820,43 @@ static void handle_ep2_packet(void) {
             break;
     }
     free(payload);
+}
+
+static void fail_received_packet(const char *reason) {
+    fprintf(stderr, "ADB transport frame rejected: %s\n", reason);
+    g_transport_failed = 1;
+    close_endpoints();
+    set_adb_state("Disconnected");
+}
+
+static void expire_received_packet(long long now) {
+    if (g_receive.header_have && now - g_receive.last_activity >= PACKET_IDLE_TIMEOUT_MS)
+        fail_received_packet("incomplete frame timed out");
+}
+
+static void handle_ep2_packet(void) {
+    int status = read_packet_part(g_ep2_pipe[0], &g_receive.header,
+                                  &g_receive.header_have, sizeof(g_receive.header));
+    if (status < 0) { fail_received_packet("header pipe closed"); return; }
+    if (!status) return;
+    struct adb_msg m = g_receive.header;
+    if (m.magic != (m.command ^ UINT32_MAX) || m.data_length > MAX_PAYLOAD) {
+        fail_received_packet("invalid header");
+        return;
+    }
+    if (m.data_length) {
+        if (!g_receive.payload) g_receive.payload = malloc((size_t)m.data_length + 1);
+        if (!g_receive.payload) { fail_received_packet("out of memory"); return; }
+        status = read_packet_part(g_ep2_pipe[0], g_receive.payload,
+                                  &g_receive.payload_have, m.data_length);
+        if (status < 0) { fail_received_packet("payload pipe closed"); return; }
+        if (!status) return;
+        g_receive.payload[m.data_length] = '\0';
+    }
+    /* Transfer ownership before dispatch: dispatch can close the transport. */
+    uint8_t *payload = g_receive.payload;
+    memset(&g_receive, 0, sizeof(g_receive));
+    dispatch_ep2_packet(m, payload);
 }
 
 static void handle_ep0_events(void) {
@@ -940,6 +1009,8 @@ int main(void) {
             break;
         }
         reap_children();
+        expire_received_packet(adb_monotonic_ms());
+        if (g_transport_failed) continue;
         for (int i = 0; i < nfds; i++) {
             if (!(pfds[i].revents & (POLLIN | POLLOUT | POLLHUP | POLLERR))) continue;
             if (map_idx[i] == -1) {

@@ -1,0 +1,193 @@
+#!/usr/bin/python3
+"""Run a Recovery UI task through the existing maintenance commands."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import sys
+import signal
+import zipfile
+import contextlib
+
+sys.path.insert(0, "/usr/local/lib/silex")
+from task_state import Task, TaskOutput, operation_lock, write_log, wait_confirmation
+from package_info import describe, verify_silex, write_summary
+from file_tools import identity
+from task_progress import PREFIX
+
+STORAGE_OPERATIONS = tuple("storage-" + item for item in ("mount-ro", "mount-rw", "unmount", "fs-check", "fs-repair"))
+
+
+def main():
+    # The framebuffer supervisor ignores SIGCHLD to reap launched tasks. The
+    # runner must restore normal waiting semantics before spawning its worker.
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("operation", choices=("inspect", "check", "install", "sideload", "sha256", "delete", "export", "system-mount", "system-unmount", "image-check", "image-write") + STORAGE_OPERATIONS)
+    parser.add_argument("--target", choices=("boot",), help="explicit IMG target; no filename inference")
+    parser.add_argument("source", nargs="?")
+    parser.add_argument("--format-data", action="store_true")
+    parser.add_argument("--replace-super", action="store_true")
+    parser.add_argument("--check", action="store_true", help="only preflight a sideload package")
+    parser.add_argument("--file-identity", help="dev:inode:size:mtime_ns captured by the confirmation page")
+    parser.add_argument("--require-confirm", action="store_true", help="wait for the UI after successful preflight")
+    args = parser.parse_args()
+    if args.operation.startswith("image-") and (not args.target or not args.file_identity):
+        parser.error("IMG tasks require an explicit target and reviewed file identity")
+    if args.operation not in ("sideload", "system-mount", "system-unmount") and not args.source:
+        parser.error("A source file is required")
+    if args.operation in STORAGE_OPERATIONS:
+        if args.source not in ("userdata", "super"):
+            parser.error("Storage target is outside the device profile")
+    elif args.source:
+        if args.operation in ("delete", "export", "image-check", "image-write"):
+            original = Path(args.source)
+            if not args.file_identity or original.resolve(strict=True) != original:
+                parser.error("File operation requires a confirmed identity and canonical path")
+        args.source = str(Path(args.source).resolve(strict=True))
+        if not Path(args.source).is_file():
+            parser.error("The source must be a regular file")
+    if args.operation.startswith("image-"):
+        command = [sys.executable, "/usr/local/lib/silex/image_tools.py", args.source,
+                   "--target", args.target, "--file-identity", args.file_identity]
+        if args.operation == "image-check":
+            command.append("--check")
+        elif args.require_confirm:
+            command.append("--require-confirm")
+    elif args.operation in ("delete", "export"):
+        command = [sys.executable, "/usr/local/lib/silex/file_tools.py", args.source, args.file_identity]
+        if args.operation == "export":
+            command.append("--export")
+    elif args.operation in STORAGE_OPERATIONS:
+        command = [sys.executable, "/usr/local/lib/silex/storage_tools.py", args.operation.removeprefix("storage-"), args.source]
+    elif args.operation.startswith("system-"):
+        command = [sys.executable, "/usr/local/lib/silex/system_files.py", args.operation.split("-", 1)[1]]
+    elif args.operation == "sha256":
+        command = ["sha256sum", args.source]
+    else:
+        command = ["silex-sideload" if args.operation == "sideload" else "silex-flash"]
+        if args.operation == "check":
+            command.append("--check")
+        elif args.operation == "sideload" and args.check:
+            command.append("--check")
+        if args.format_data:
+            command.append("--format-data")
+        if args.replace_super:
+            command.append("--replace-super")
+        if args.source:
+            command.append(args.source)
+        if args.operation == "sideload" and args.require_confirm:
+            command.append("--require-confirm")
+    with operation_lock():
+        task = Task(args.operation, args.source or ("Android super" if args.operation.startswith("system-") else "USB sideload"))
+        task.update(check_only=args.check or args.operation in ("check", "image-check", "inspect"),
+                    result_kind="preflight" if args.check or args.operation in ("check", "image-check") else args.operation)
+        if args.operation.startswith("image-"):
+            task.update(backend="image", options=f"Explicit target: {args.target}; Android data preserved")
+        environment = dict(os.environ, SILEX_TASK_ID=task.data["task_id"])
+        if args.require_confirm:
+            environment["SILEX_REQUIRE_CONFIRM"] = "1"
+        check_prefix = "Check only; " if args.check or args.operation in ("check", "inspect") else ""
+        if check_prefix:
+            options = "Check only" + (" (clean-install validation)" if args.format_data else "")
+        elif args.operation in ("install", "sideload"):
+            options = f"Data: {'erase' if args.format_data else 'preserve'}; Silex overwrite: {'yes' if args.replace_super else 'no'}"
+        else:
+            options = ""
+        if not args.operation.startswith("image-"):
+            task.update(options=options)
+        process = None
+        def interrupted(signum, frame):
+            if process is not None and process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+            raise InterruptedError("Recovery task was interrupted")
+        signal.signal(signal.SIGTERM, interrupted)
+        signal.signal(signal.SIGHUP, interrupted)
+        signal.signal(signal.SIGINT, interrupted)
+        try:
+            with open(task.data["log"], "w", buffering=1) as log:
+                if (args.operation == "install" or (args.operation == "sideload" and not args.check)) and any(Path("/dev/mapper").glob("silex-files-*")):
+                    raise ValueError("Unmount OS in Files before installing a package")
+                information = None
+                package_identity = None
+                if args.source and args.operation in ("inspect", "check", "install"):
+                    with zipfile.ZipFile(args.source) as archive:
+                        information = describe(archive)
+                        package_identity = identity(os.fstat(archive.fp.fileno()))
+                    write_summary(information, args.source, package_identity, task.data["task_id"])
+                    if "fields" in information:
+                        if args.format_data or args.replace_super:
+                            raise ValueError("Android data/super options do not apply to Silex packages")
+                        if args.operation == "check":
+                            command = [sys.executable, "/usr/local/lib/silex/package_info.py", "--check", args.source]
+                if information:
+                    task.update(backend="silex" if "fields" in information else "android")
+                    if "fields" in information:
+                        task.update(options=check_prefix + information["data"])
+                    for key in ("type", "device", "version", "targets", "data", "trust"):
+                        line = f"{key.capitalize()}: {information[key]}\n"
+                        write_log(log, line)
+                        print(line, end="", flush=True)
+                write_log(log, f"Options: format-data={args.format_data}, replace-super={args.replace_super}\n")
+                if args.operation == "inspect":
+                    task.finish(True)
+                    return 0
+                if information and "fields" in information and args.operation == "install":
+                    if args.require_confirm:
+                        with zipfile.ZipFile(args.source) as archive:
+                            with contextlib.redirect_stdout(TaskOutput(sys.stdout, log, task)):
+                                verify_silex(archive, information)
+                        wait_confirmation(task)
+                    task.update(phase="EXECUTING", detail="Running Silex root installer; cancellation unavailable")
+                if args.operation in STORAGE_OPERATIONS:
+                    task.update(phase="REPAIRING" if args.operation.endswith("repair") else "CHECKING" if args.operation.endswith("check") else "MOUNTING",
+                                detail="Running guarded storage operation")
+                if args.operation == "delete":
+                    task.update(phase="DELETING", detail="Deleting the confirmed regular file")
+                elif args.operation == "export":
+                    task.update(phase="EXPORTING", detail="Copying a file snapshot into temporary storage")
+                process = subprocess.Popen(command, stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                    errors="replace", start_new_session=True, env=environment)
+                for line in process.stdout:
+                    accepted = task.observe(line)
+                    if line.startswith(PREFIX):
+                        line = task.data["detail"] + "\n" if accepted else "Ignored invalid progress record\n"
+                    write_log(log, line)
+                    try:
+                        print(line, end="", flush=True)
+                    except OSError:
+                        pass  # A disconnected console must not abort writing.
+                code = process.wait()
+                if code == 0 and information and args.operation == "check":
+                    if identity(Path(args.source).stat()) != package_identity:
+                        raise ValueError("ZIP changed during preflight; inspect it again")
+                    write_summary(information, args.source, package_identity, task.data["task_id"], verified=True)
+                detail = task.data["detail"]
+                task.finish(code == 0, "" if code == 0 else f"Command exited with status {code}: {detail}")
+                return code
+        except BaseException as error:
+            if process is not None:
+                if process.poll() is None:
+                    try:
+                        os.killpg(process.pid, signal.SIGTERM)
+                    except ProcessLookupError:
+                        pass
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    process.wait()
+            task.finish(False, str(error))
+            raise
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, zipfile.BadZipFile) as error:
+        print(f"silex-task: {error}", file=sys.stderr)
+        sys.exit(1)

@@ -3,14 +3,22 @@
 import argparse
 import fcntl
 import json
+import os
 from pathlib import Path
 import time
+import sys
+
+sys.path.insert(0, "/usr/local/lib/silex")
+from task_state import inherited_task, cancellation_requested
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--check", action="store_true")
 parser.add_argument("--replace-super", action="store_true")
 parser.add_argument("--format-data", action="store_true")
+parser.add_argument("--require-confirm", action="store_true")
 options = parser.parse_args()
+if not inherited_task():
+    os.execv("/usr/local/sbin/silex-task", ["silex-task", "sideload", *sys.argv[1:]])
 state = Path("/run/silex-sideload")
 state.mkdir(exist_ok=True)
 with (state / "command.lock").open("a") as lock:
@@ -22,15 +30,37 @@ with (state / "command.lock").open("a") as lock:
         parser.exit(1, "A sideload installation is still active.\n")
     for name in ("result.json", "install.log"):
         (state / name).unlink(missing_ok=True)
-    (state / "request.tmp").write_text(json.dumps(vars(options)))
+    request = vars(options) | {"task_id": os.environ.get("SILEX_TASK_ID", "")}
+    (state / "request.tmp").write_text(json.dumps(request))
     (state / "request.tmp").replace(state / "request.json")
     print("On the computer, run: adb sideload ROM.zip", flush=True)
     print("Installation log: /run/silex-sideload/install.log", flush=True)
+    offset = 0
+    def stream_log():
+        global offset
+        try:
+            with (state / "install.log").open() as log:
+                log.seek(offset)
+                print(log.read(), end="", flush=True)
+                offset = log.tell()
+        except FileNotFoundError:
+            pass
     try:
         while not (state / "result.json").exists():
+            if cancellation_requested() and (state / "request.json").exists():
+                # Rename arbitrates with the ADB provider. If it already took
+                # the request, the installer checks cancellation in preflight.
+                try:
+                    (state / "request.json").rename(state / "cancelled.json")
+                except FileNotFoundError:
+                    pass
+                else:
+                    (state / "cancelled.json").unlink(missing_ok=True)
+                    parser.exit(1, "Cancelled while waiting for the computer.\n")
+            stream_log()
             time.sleep(0.25)
         result = json.loads((state / "result.json").read_text())
-        print((state / "install.log").read_text(), end="", flush=True)
+        stream_log()
         if not result["success"]:
             parser.exit(1, result.get("error", "Sideload failed") + "\n")
     finally:

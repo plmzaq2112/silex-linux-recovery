@@ -30,12 +30,4 @@ if printf '%s\n' "$ENTRIES" | grep -Eq '[[:space:]](META-INF/com/android/metadat
     android_flash "$ZIP"
 fi
 
-TMP="$(mktemp -d /tmp/silex-upd.XXXXXX)"
-trap 'rm -rf "$TMP"' EXIT
-
-unzip -oq "$ZIP" META-INF/com/google/android/update-binary -d "$TMP" || {
-    echo "ERROR: not a valid flashable zip (missing update-binary)"
-    exit 1
-}
-chmod 0755 "$TMP/META-INF/com/google/android/update-binary"
-"$TMP/META-INF/com/google/android/update-binary" 3 1 "$ZIP"
+exec python3 /usr/local/lib/silex/legacy_zip.py "$ZIP"

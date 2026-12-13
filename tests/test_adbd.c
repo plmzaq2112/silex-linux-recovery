@@ -21,6 +21,53 @@ static void host_packet(uint32_t cmd, uint32_t arg0, uint32_t arg1,
     handle_ep2_packet();
 }
 
+static int new_test_transport(void) {
+    int pair[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) == 0);
+    assert(pipe2(g_ep2_pipe, O_CLOEXEC) == 0);
+    g_ep1 = pair[0];
+    g_transport_failed = 0;
+    return pair[1];
+}
+
+static void check_fragmented_packets(void) {
+    int peer = new_test_transport();
+    struct adb_msg header = { .command=A_CNXN, .arg0=A_VERSION, .arg1=64,
+        .data_length=4, .magic=A_CNXN ^ UINT32_MAX };
+    assert(write_exact(g_ep2_pipe[1], &header, 8) == 0);
+    long long started = adb_monotonic_ms();
+    handle_ep2_packet();
+    assert(adb_monotonic_ms() - started < 200);
+    assert(g_receive.header_have == 8 && !g_version);
+    assert(write_exact(g_ep2_pipe[1], (uint8_t *)&header + 8, sizeof(header) - 8) == 0);
+    assert(write_exact(g_ep2_pipe[1], "ab", 2) == 0);
+    handle_ep2_packet();
+    assert(g_receive.payload_have == 2 && !g_version);
+    expire_received_packet(g_receive.last_activity + PACKET_IDLE_TIMEOUT_MS - 1);
+    assert(!g_transport_failed);
+    assert(write_exact(g_ep2_pipe[1], "c\0", 2) == 0);
+    handle_ep2_packet();
+    uint8_t data[128];
+    assert(receive(peer, data, sizeof(data)).command == A_CNXN);
+    assert(g_version && !g_receive.header_have && !g_receive.payload);
+    expire_received_packet(adb_monotonic_ms() + 2 * PACKET_IDLE_TIMEOUT_MS);
+    assert(!g_transport_failed); /* Idle connections do not time out. */
+    close_endpoints(); close(peer);
+
+    for (int partial_payload = 0; partial_payload <= 1; partial_payload++) {
+        peer = new_test_transport();
+        header.data_length = 100;
+        assert(write_exact(g_ep2_pipe[1], &header, partial_payload ? sizeof(header) : 8) == 0);
+        if (partial_payload) assert(write_exact(g_ep2_pipe[1], "short", 5) == 0);
+        started = adb_monotonic_ms();
+        handle_ep2_packet();
+        assert(adb_monotonic_ms() - started < 200 && !g_transport_failed);
+        expire_received_packet(g_receive.last_activity + PACKET_IDLE_TIMEOUT_MS);
+        assert(g_transport_failed && g_ep1 < 0 && !g_receive.payload);
+        close(peer);
+    }
+}
+
 int main(void) {
     int transport[2];
     assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, transport) == 0);
@@ -91,5 +138,6 @@ int main(void) {
     handle_ep2_packet();
     assert(!g_version && g_ep1 < 0 && g_ep2_pipe[0] < 0);
     close(peer);
+    check_fragmented_packets();
     return 0;
 }

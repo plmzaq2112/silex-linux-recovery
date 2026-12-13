@@ -1,0 +1,5 @@
+Inter Variable
+Source https://github.com/google/fonts/tree/main/ofl/inter
+SHA256 29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031
+License Inter-OFL.txt
+The generated ASCII subset is embedded in src/font_inter.h.

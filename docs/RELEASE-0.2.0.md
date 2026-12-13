@@ -1,7 +1,7 @@
-# Silex Recovery 0.2.0 — 发布准备
+# Silex Recovery 0.2.0
 
 目标设备：Redmi 9A / dandelion，MT6762G，A-only。沿用 Pre-release 惯例。
-此文件先记录候选范围，不表示 GitHub Release 已发布。
+镜像与校验文件见 [v0.2.0 Pre-release](https://github.com/plmzaq2112/silex-linux-recovery/releases/tag/v0.2.0)。
 
 ## 更新
 
@@ -29,10 +29,10 @@ boot IMG 需显式选择目标、64 MiB 支持的 Android 布局和 AVB payload 
 Silex full/base/kernel/wipe 有元数据、哈希和良性安装器调用回归，不宣称四类真实系统负载逐项重刷。
 外部干净 Windows、物理 USB 拔插按用户要求留待后续；不宣称跨主机或长期稳定性认证。
 
-## 候选交付
+## 发布产物
 
-候选路径：`dist/v0.2.0/recovery.img` 及同目录 `.sha256`、`build-info.json`、用户空间与源码校验表。
-候选大小 67,108,864 字节，SHA256：
+本地产物：`dist/v0.2.0/recovery.img` 及同目录 `.sha256`、`build-info.json`、用户空间与源码校验表。
+镜像大小 67,108,864 字节，SHA256：
 `6a80e685c7ec42c59d143eb14b26fcc513e547636f1da9014b7baf350932d574`。
 已仅刷入 Recovery 并回读完整哈希一致，运行时版本为 0.2.0。
 65 项 Python 主机测试及原生 sanitizer 回归通过。

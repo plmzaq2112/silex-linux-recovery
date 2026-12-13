@@ -2,13 +2,13 @@
 
 Redmi 9A (`dandelion` / MT6762G, A-only) 的原生 Linux 救砖 Recovery，基于 **主线 Linux 7.1 (`mt6765+`)** 与 **Alpine Linux 3.24.4** 最小救援 rootfs 构建，面向手机 Linux（Ubuntu / Alpine / postmarketOS）日常维护与救砖。
 
-## 发布准备 `v0.2.0`
+## 当前版本 `v0.2.0`
 
 `v0.2.0` 引入新的原生 UI、Files、分区工具、实时 Busy 任务页和安装确认流程。
 Files 可只读访问 Android 主系统，标准本地 ZIP 与无需 SD 卡的 sideload 共用安装器。
 原始 crDroid 12.10 已通过两种入口的全新安装、分区回读和 Recovery 保留校验。
 本轮修复包括 MUSB DMA 释放、触控重绑与首触，以及 ADB 半包导致事件循环阻塞的问题。
-最终候选与发布状态见 [0.2.0 发布说明](docs/RELEASE-0.2.0.md)；尚未发布的候选不等同正式 Release。
+验证范围与限制见 [0.2.0 发布说明](docs/RELEASE-0.2.0.md)，镜像从 [v0.2.0 Pre-release](https://github.com/plmzaq2112/silex-linux-recovery/releases/tag/v0.2.0) 下载。
 
 ### 主要功能
 - **主线 7.1 精简内核（`7.1.0-dandelion-recovery-a12bbb`）**：8 核 SMP、硬件看门狗（`mtk-wdt`）、`syscon-reboot-mode`（支持重启到 Fastboot / Recovery）、MT6357 PMIC `RTC_BBPU` 硬件断电关机、`pstore/ramoops` 崩溃日志持久化；已关闭未使用的 DRM/GPU、音频、摄像头、WiFi/BT、MT6370 等驱动与 DTB 节点。

@@ -38,7 +38,7 @@ Files 可只读访问 Android 主系统，标准本地 ZIP 与无需 SD 卡的 s
 - `kernel/configs/recovery-7.1.config` - 精简后的 7.1 Recovery 内核配置
 - `kernel/dts/dandelion-recovery.dts` - Recovery 专用设备树源码（基于 `silex-linux-dandelion` 稳定 DTB 派生，保留 `simplefb` 并禁用未使用外设）
 - `overlay/` - initramfs 覆盖层（`/etc/init.d/rcS`、`silex-ui`、触控固件、救援脚本）
-- `rootfs-alpine/` - Alpine 3.24.4 最小救援 rootfs（含 `e2fsprogs`/`f2fs-tools`/`parted`/`gdisk`/`lvm2`/`zstd`/`rsync`）
+- `rootfs-alpine/` - Alpine 3.24.4 最小救援 rootfs（不纳入 Git，构建时由 `scripts/fetch-alpine-rootfs.sh` 按需拉取并安装 `e2fsprogs`/`f2fs-tools`/`parted`/`gdisk`/`lvm2`/`zstd`/`rsync`/`dropbear`）
 - `scripts/` - 构建、打包（`pack_boot_mainline.py`）与 AVB 签名脚本（`avbtool.py`）
 - `docs/BUILD.md` - 完整构建与刷入说明
 
@@ -131,5 +131,5 @@ Windows Platform Tools 37.0.1 的 `adb reconnect` 在本机出现过移除设备
 
 ## 默认访问信息
 
-- **SSH**：`ssh root@172.16.42.1`（默认密码 `recovery`，建议通过 `overlay/root/.ssh/authorized_keys` 替换为公钥）
+- **SSH**：`ssh root@172.16.42.1`（默认密码 `recovery`；在 `overlay/root/.ssh/authorized_keys` 填入公钥后自动切换为仅公钥登录，且不再提供明文 telnet 回退）
 - **串口**：`ttyGS0`（Windows 上通常枚举为 `COM6`）

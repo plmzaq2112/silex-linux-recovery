@@ -10,6 +10,22 @@ sudo apt install gcc-aarch64-linux-gnu make python3 cpio gzip device-tree-compil
 1. **主线 7.1 内核源码**：将 `silex-linux-dandelion` 的 Linux 7.1 内核树链接到 `kernel/linux`。
 2. **Android Boot Header 基准镜像**：本地放置一份 `twrp-3.7.1_12-0-blossom.img`（仅用于提取 boot header v2 地址参数，**不纳入 Git 仓库**）。
 
+## 一键全源码构建（推荐）
+
+仓库提供统一构建脚本 `scripts/build-recovery.sh`，自动完成：
+1. 交叉编译 `src/silex-ui.c` 与 `src/silex-adbd.c`（不依赖 `overlay/sbin/` 中预编译文件）；
+2. 幂等应用 `kernel/patches/0001..0004` 并编译精简内核与 `kernel/dts/dandelion-recovery.dts`；
+3. 若本地缺少 `rootfs-alpine/`，自动调用 `scripts/fetch-alpine-rootfs.sh` 校验并拉取 Alpine 3.24.4 ARM64 minirootfs，再组装 initramfs、安装 ARM64 OTA 运行时、校验 LF 换行符；
+4. 以 `SKIP_RECOVERY_DTBO=1` 打包 64 MiB `recovery.img` 并执行 AVB 签名与校验。
+
+```bash
+bash scripts/build-recovery.sh --version 0.2.0
+# 复用已编译内核，仅重编用户态与 initramfs：
+bash scripts/build-recovery.sh --reuse-kernel --version 0.2.0
+```
+
+如需分步手动执行，参考下面第 1–3 节。
+
 ## 1. 编译精简内核与设备树
 
 ```bash
@@ -113,6 +129,9 @@ dist/ui-development/test-task-protocol
 gcc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
     -o dist/ui-development/test-mount-info tests/test_mount_info.c
 dist/ui-development/test-mount-info
+gcc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
+    -o dist/ui-development/test-sync-fscrypt tests/test_sync_fscrypt.c -pthread -lutil
+dist/ui-development/test-sync-fscrypt
 python3 scripts/build-ui-development.py
 ```
 

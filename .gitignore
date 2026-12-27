@@ -3,6 +3,10 @@
 /out/
 /build/
 /.tmp/
+/rootfs-alpine/
+/overlay/sbin/silex-ui
+/overlay/sbin/silex-adbd
+/kernel/dts/dandelion-recovery.dtb
 *.img
 *.img.sha256
 /recovery.img

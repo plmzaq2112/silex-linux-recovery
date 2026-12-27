@@ -22,6 +22,7 @@ jobs:
             make \
             gcc \
             gcc-aarch64-linux-gnu \
+            libc6-dev-arm64-cross \
             device-tree-compiler \
             e2fsprogs \
             python3-brotli

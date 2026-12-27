@@ -301,14 +301,16 @@ EOF
         udhcpd -S /var/lib/misc/udhcpd.leases /etc/udhcpd.conf 2>/dev/null && log "udhcpd started" || warn "udhcpd failed"
     fi
 
-    # SSH preferred, telnetd fallback
+    # SSH only (disable password login automatically when authorized_keys is populated)
     if command -v dropbear >/dev/null 2>&1; then
         mkdir -p /etc/dropbear
-        dropbear -R -p 172.16.42.1:22 2>/dev/null && log "dropbear SSH on 172.16.42.1:22" || warn "dropbear failed"
-    elif command -v telnetd >/dev/null 2>&1; then
-        telnetd -l /bin/sh -p 23 2>/dev/null && log "telnetd fallback on :23" || warn "telnetd failed"
+        if [ -s /root/.ssh/authorized_keys ]; then
+            dropbear -R -s -p 172.16.42.1:22 2>/dev/null && log "dropbear SSH (key-only) on 172.16.42.1:22" || warn "dropbear failed"
+        else
+            dropbear -R -p 172.16.42.1:22 2>/dev/null && log "dropbear SSH on 172.16.42.1:22" || warn "dropbear failed"
+        fi
     else
-        warn "no SSH/telnet server available"
+        warn "dropbear not available; SSH disabled"
     fi
 }
 

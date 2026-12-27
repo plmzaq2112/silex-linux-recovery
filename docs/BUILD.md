@@ -22,6 +22,9 @@ sudo apt install gcc-aarch64-linux-gnu make python3 cpio gzip device-tree-compil
 bash scripts/build-recovery.sh --version 0.2.0
 # 复用已编译内核，仅重编用户态与 initramfs：
 bash scripts/build-recovery.sh --reuse-kernel --version 0.2.0
+# 仅跑全量宿主测试 / 交叉编译用户态 / 构建本地预览渲染器：
+make test
+make arm64 dtb preview
 ```
 
 如需分步手动执行，参考下面第 1–3 节。

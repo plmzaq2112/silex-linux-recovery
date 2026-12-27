@@ -85,6 +85,7 @@ check_prereqs() {
     need_cmd cpio
     need_cmd gzip
     if [ "$SKIP_USERSPACE_BUILD" != 1 ]; then
+        need_cmd make
         need_cmd "${CROSS_COMPILE}gcc"
         need_cmd "${CROSS_COMPILE}strip"
     fi
@@ -140,15 +141,8 @@ build_dtb() {
 
 build_userspace() {
     [ "$SKIP_USERSPACE_BUILD" = 1 ] && return 0
-    local bin_dir="$BUILD_DIR/userspace"
-    mkdir -p "$bin_dir"
-    log "compiling silex-ui and silex-adbd from src/"
-    "${CROSS_COMPILE}gcc" -static -O2 -Wall -Wextra -Werror \
-        -o "$bin_dir/silex-ui" "$WORKSPACE/src/silex-ui.c" -lutil
-    "${CROSS_COMPILE}strip" "$bin_dir/silex-ui"
-    "${CROSS_COMPILE}gcc" -static -O2 -Wall -Wextra -Werror \
-        -o "$bin_dir/silex-adbd" "$WORKSPACE/src/silex-adbd.c" -lutil -pthread
-    "${CROSS_COMPILE}strip" "$bin_dir/silex-adbd"
+    log "compiling silex-ui and silex-adbd from src/ via Makefile"
+    make -C "$WORKSPACE" BUILD_DIR="$BUILD_DIR" CROSS_COMPILE="$CROSS_COMPILE" arm64
 }
 
 check_lf_endings() {
@@ -189,8 +183,8 @@ assemble_initramfs() (
         cp -a "$WORKSPACE/overlay/." "$staging/"
     fi
     if [ "$SKIP_USERSPACE_BUILD" != 1 ]; then
-        cp "$BUILD_DIR/userspace/silex-ui" "$staging/sbin/silex-ui"
-        cp "$BUILD_DIR/userspace/silex-adbd" "$staging/sbin/silex-adbd"
+        cp "$BUILD_DIR/arm64/silex-ui" "$staging/sbin/silex-ui"
+        cp "$BUILD_DIR/arm64/silex-adbd" "$staging/sbin/silex-adbd"
     fi
 
     bash "$SCRIPT_DIR/install-android-ota-runtime.sh" "$staging"

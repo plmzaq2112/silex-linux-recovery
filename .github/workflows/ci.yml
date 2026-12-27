@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, master]
   pull_request:
 
 permissions:
@@ -19,75 +19,17 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
+            make \
             gcc \
             gcc-aarch64-linux-gnu \
             device-tree-compiler \
             e2fsprogs \
             python3-brotli
 
-      - name: Check shell syntax and LF line endings
+      - name: Run shell, Python, and C sanitizer tests
+        run: make BUILD_DIR=/tmp/silex-ci test
+
+      - name: Cross-compile ARM64 userspace, host preview, and DTB
         run: |
-          bash -n scripts/build-recovery.sh
-          bash -n scripts/check-initramfs.sh
-          bash -n scripts/fetch-alpine-rootfs.sh
-          bash -n scripts/install-android-ota-runtime.sh
-          sh -n overlay/etc/init.d/rcS
-          python3 - <<'PY'
-          from pathlib import Path
-          import sys
-
-          checked = (
-              list(Path("scripts").glob("*.sh"))
-              + [Path("overlay/etc/init.d/rcS")]
-              + list(Path("overlay/usr/local/lib/silex").glob("*.py"))
-          )
-          bad = [p.as_posix() for p in checked if b"\r\n" in p.read_bytes()]
-          if bad:
-              print("CRLF detected in:", ", ".join(bad), file=sys.stderr)
-              sys.exit(1)
-          print(f"Verified LF endings on {len(checked)} files.")
-          PY
-
-      - name: Run Python unit tests
-        run: python3 -m unittest discover -s tests -p 'test_*.py' -v
-
-      - name: Build and run native C host tests (ASAN/UBSAN)
-        run: |
-          mkdir -p /tmp/silex-ci-tests
-          gcc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
-            -o /tmp/silex-ci-tests/test-ui tests/test_ui.c -lutil
-          ASAN_OPTIONS=detect_leaks=0 /tmp/silex-ci-tests/test-ui
-
-          gcc -O2 -Wall -Wextra -Werror \
-            -o /tmp/silex-ci-tests/test-adbd tests/test_adbd.c -pthread -lutil
-          timeout 10 /tmp/silex-ci-tests/test-adbd
-
-          gcc -O2 -Wall -Wextra -Werror \
-            -o /tmp/silex-ci-tests/test-power tests/test_power.c
-          /tmp/silex-ci-tests/test-power
-
-          gcc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
-            -o /tmp/silex-ci-tests/test-task-protocol tests/test_task_protocol.c
-          /tmp/silex-ci-tests/test-task-protocol
-
-          gcc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
-            -o /tmp/silex-ci-tests/test-mount-info tests/test_mount_info.c
-          /tmp/silex-ci-tests/test-mount-info
-
-          gcc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
-            -o /tmp/silex-ci-tests/test-sync-fscrypt tests/test_sync_fscrypt.c -pthread -lutil
-          /tmp/silex-ci-tests/test-sync-fscrypt
-
-      - name: Cross-compile ARM64 userspace binaries and DTB
-        run: |
-          mkdir -p /tmp/silex-ci-arm64
-          aarch64-linux-gnu-gcc -static -O2 -Wall -Wextra -Werror \
-            -o /tmp/silex-ci-arm64/silex-ui src/silex-ui.c -lutil
-          aarch64-linux-gnu-strip /tmp/silex-ci-arm64/silex-ui
-
-          aarch64-linux-gnu-gcc -static -O2 -Wall -Wextra -Werror \
-            -o /tmp/silex-ci-arm64/silex-adbd src/silex-adbd.c -lutil -pthread
-          aarch64-linux-gnu-strip /tmp/silex-ci-arm64/silex-adbd
-
-          dtc -I dts -O dtb -o /tmp/silex-ci-arm64/dandelion-recovery.dtb kernel/dts/dandelion-recovery.dts
-          ls -lh /tmp/silex-ci-arm64/
+          make BUILD_DIR=/tmp/silex-ci arm64 preview dtb
+          ls -lh /tmp/silex-ci/arm64/ /tmp/silex-ci/dandelion-recovery.dtb

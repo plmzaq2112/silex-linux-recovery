@@ -212,6 +212,45 @@ class AndroidOtaTests(unittest.TestCase):
                 self.assertEqual(payloads[name], fixtures[name].read_bytes())
             self.assertEqual(recovery_before, recovery_hash())
 
+    def test_release_vendor_writes_vendor_first_and_frees_temp_before_system(self):
+        with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()):
+            directory = Path(temp)
+            dynamic = ["system", "vendor"]
+            prefix, partitions = build_layout("main", len(dynamic) * BLOCK, {name: BLOCK for name in dynamic})
+            payloads = {name: (name.encode() * BLOCK)[:BLOCK] for name in (*dynamic, *ota.IMAGES)}
+            expected = {name: hashlib.sha256(data).digest() for name, data in payloads.items()}
+            vendor = directory / "vendor-staged.img"
+            vendor.write_bytes(payloads["vendor"])
+            package = directory / "package.zip"
+            with zipfile.ZipFile(package, "w") as archive:
+                archive.writestr("system.new.dat.br", brotli.compress(payloads["system"]))
+                for name in ota.IMAGES:
+                    archive.writestr(name + ".img", payloads[name])
+            fixtures = {name: directory / name for name in ("super", "recovery", *ota.IMAGES)}
+            for file in fixtures.values():
+                file.write_bytes(bytes(BLOCK))
+            with fixtures["recovery"].open("r+b") as recovery:
+                recovery.truncate(64 << 20)
+
+            def open_fixture(stack, label, index, capacity, write=False):
+                return stack.enter_context(fixtures[label].open("r+b" if write else "rb", buffering=0))
+
+            vendor_exists_during_system = None
+            original_copy = ota.copy_blocks
+
+            def spy_copy(archive, name, ranges, output=None, base=0, progress=None):
+                nonlocal vendor_exists_during_system
+                if name == "system.new.dat.br":
+                    vendor_exists_during_system = vendor.exists()
+                return original_copy(archive, name, ranges, output, base, progress)
+
+            ranges = {name: [(0, BLOCK)] for name in dynamic}
+            with zipfile.ZipFile(package) as archive, patch.object(ota, "open_device", open_fixture), \
+                 patch.object(ota, "copy_blocks", side_effect=spy_copy):
+                ota.install_archive(archive, True, False, prefix, partitions, ranges, vendor, expected, release_vendor=True)
+            self.assertIs(vendor_exists_during_system, False)
+            self.assertFalse(vendor.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -327,8 +327,14 @@ def _run_archive(archive, check, replace_super, format_data=False, wipe_cache=Fa
     vendor = next(part for part in partitions if part.name == "vendor")
     with tempfile.TemporaryDirectory(prefix="silex-ota-") as temp:
         vendor_image = Path(temp) / "vendor.img"
-        require(shutil.disk_usage(temp).free >= vendor.size + (16 << 20),
-                "Not enough temporary space to check vendor for Recovery restore actions")
+        needed = vendor.size + (16 << 20)
+        free = shutil.disk_usage(temp).free
+        require(
+            free >= needed,
+            f"Not enough temporary space to check vendor for Recovery restore actions "
+            f"(need {(needed + (1 << 20) - 1) >> 20} MiB, have {free >> 20} MiB; "
+            f"use silex-sideload or microSD)",
+        )
         with vendor_image.open("w+b", buffering=0) as target:
             target.truncate(vendor.size)
             copy_blocks(archive, "vendor.new.dat.br", ranges["vendor"], target,
@@ -336,6 +342,8 @@ def _run_archive(archive, check, replace_super, format_data=False, wipe_cache=Fa
         check_vendor(archive, vendor_image, format_data)
         with vendor_image.open("rb") as source:
             vendor_digest = hashlib.file_digest(source, "sha256").digest()
+        if check:
+            vendor_image.unlink(missing_ok=True)
         expected = {"vendor": vendor_digest}
         for part in partitions:
             if part.name != "vendor":
@@ -352,9 +360,9 @@ def _run_archive(archive, check, replace_super, format_data=False, wipe_cache=Fa
             if os.environ.get("SILEX_REQUIRE_CONFIRM") == "1":
                 wait_confirmation()
             if wipe_cache:
-                install_archive(archive, replace_super, format_data, prefix, partitions, ranges, vendor_image, expected, wipe_cache=True)
+                install_archive(archive, replace_super, format_data, prefix, partitions, ranges, vendor_image, expected, wipe_cache=True, release_vendor=True)
             else:
-                install_archive(archive, replace_super, format_data, prefix, partitions, ranges, vendor_image, expected)
+                install_archive(archive, replace_super, format_data, prefix, partitions, ranges, vendor_image, expected, release_vendor=True)
 
 
 def prepare_userdata_format(archive):
@@ -382,7 +390,7 @@ def check_cache_wipe(stack):
     return cache
 
 
-def install_archive(archive, replace_super, format_data, prefix, partitions, ranges, vendor_image, expected, wipe_cache=False):
+def install_archive(archive, replace_super, format_data, prefix, partitions, ranges, vendor_image, expected, wipe_cache=False, release_vendor=False):
     require(not any(Path("/dev/mapper").glob("silex-files-*")),
             "Unmount OS in Files before installing Android")
     if format_data:
@@ -409,7 +417,8 @@ def install_archive(archive, replace_super, format_data, prefix, partitions, ran
                         os.fstat(archive.fp.fileno()).st_dev != os.fstat(userdata.fileno()).st_rdev,
                         "Move the OTA ZIP off userdata before formatting")
 
-        for part in partitions:
+        ordered_partitions = sorted(partitions, key=lambda part: 0 if part.name == "vendor" else 1) if release_vendor else partitions
+        for part in ordered_partitions:
             print(f"Writing {part.name}", flush=True)
             started = monotonic()
             transfer = ranges[part.name]
@@ -428,6 +437,8 @@ def install_archive(archive, replace_super, format_data, prefix, partitions, ran
             require(digest_ranges(super_device, part.offset, transfer,
                     Progress(part.name, "VERIFYING", sum(length for _, length in transfer))) == expected[part.name],
                     f"{part.name}: readback mismatch")
+            if part.name == "vendor" and release_vendor:
+                vendor_image.unlink(missing_ok=True)
             checked = monotonic()
             write_seconds += written - started
             read_seconds += checked - written

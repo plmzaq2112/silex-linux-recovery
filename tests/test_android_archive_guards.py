@@ -64,7 +64,7 @@ class AndroidArchiveGuardsTests(unittest.TestCase):
     def test_workspace_and_decoded_size_fail_before_install(self):
         values = entries()
         with package(values) as archive, patch.object(ota.shutil, "disk_usage", return_value=SimpleNamespace(free=0)), patch.object(ota, "install_archive") as install:
-            with self.assertRaisesRegex(ValueError, "Not enough temporary space"):
+            with self.assertRaisesRegex(ValueError, r"Not enough temporary space.*need \d+ MiB, have 0 MiB.*silex-sideload"):
                 ota._run_archive(archive, False, False)
             install.assert_not_called()
         for data, message in ((brotli.compress(bytes(2 * BLOCK)), "exceeds declared"),

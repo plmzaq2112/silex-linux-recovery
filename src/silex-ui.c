@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <linux/fb.h>
 #include <linux/fs.h>
+#include <linux/fscrypt.h>
 #include <linux/gpio.h>
 #include <linux/input.h>
 #include <linux/kd.h>
@@ -31,21 +32,24 @@
 #include "silex-power.h"
 
 /* Colors (ARGB32) */
-#define C_BG        0xff0d1117
-#define C_CARD      0xff161b22
-#define C_BORDER    0xff30363d
-#define C_ACCENT    0xff2f81f7
-#define C_ACCENT_DK 0xff142d4e
-#define C_TEXT      0xffe6edf3
-#define C_MUTED     0xff8b949e
-#define C_WARN      0xfff5c211
-#define C_DANGER    0xffe01b24
-#define C_KEY_BG    0xff262f3d
-#define C_KEY_FN    0xff1e2530
-#define C_KEY_ENT   0xff1c71d8
+#define C_ON_PRIMARY 0xff381e72
+#define C_HIGH       0xff2b2930
+#define C_TERTIARY   0xffefb8c8
+#define C_BG        0xff141218
+#define C_CARD      0xff211f26
+#define C_BORDER    0xff49454f
+#define C_ACCENT    0xffd0bcff
+#define C_ACCENT_DK 0xff4f378b
+#define C_TEXT      0xffe6e0e9
+#define C_MUTED     0xffcac4d0
+#define C_WARN      0xffefb8c8
+#define C_DANGER    0xffffb4ab
+#define C_KEY_BG    0xff36343b
+#define C_KEY_FN    0xff49454f
+#define C_KEY_ENT   0xff4f378b
 #define C_BLACK     0xff000000
 
-enum view_state { VIEW_HOME = 0, VIEW_REBOOT, VIEW_TERM, VIEW_FILES, VIEW_VIEWER, VIEW_BUSY, VIEW_STORAGE, VIEW_FILE_INFO, VIEW_PACKAGE, VIEW_IMAGE };
+enum view_state { VIEW_HOME = 0, VIEW_REBOOT, VIEW_TERM, VIEW_FILES, VIEW_VIEWER, VIEW_BUSY, VIEW_STORAGE, VIEW_FILE_INFO, VIEW_PACKAGE, VIEW_IMAGE, VIEW_PC_FILES };
 
 struct fb_ctx {
     int fd, tty_fd;
@@ -100,6 +104,7 @@ static long long g_wake_until, g_last_sleep_tap;
 static long long g_volume_up_at, g_volume_down_at;
 static int g_last_sleep_x, g_last_sleep_y;
 static void set_screen_sleep(int sleep_on);
+static void do_power_action(int idx);
 
 static long long monotonic_ms(void) {
     struct timespec now;
@@ -141,14 +146,6 @@ static void fill_rect(int x, int y, int w, int h, uint32_t argb) {
     }
 }
 
-static void draw_border(int x, int y, int w, int h, int t, uint32_t argb) {
-    fill_rect(x, y, w, t, argb);
-    fill_rect(x, y + h - t, w, t, argb);
-    fill_rect(x, y, t, h, argb);
-    fill_rect(x + w - t, y, t, h, argb);
-}
-
-/* Render native Terminus 16x32 glyph (scale=1 -> 16x32, scale=2 -> 32x64) */
 static void draw_char(int x, int y, char ch, int scale, uint32_t fg_argb, uint32_t bg_argb, int opaque) {
     unsigned char uc = (unsigned char)ch;
     if (uc < 32 || uc > 126) uc = '?';
@@ -334,13 +331,13 @@ static void update_cpu_mem(int *cpu_out, int *mem_out, unsigned long *mem_used_m
     *mem_out = (mt > 0) ? (int)(100UL * (*mem_used_mb) / (*mem_tot_mb)) : 0;
 }
 
+#include "silex-ui-font.h"
+
 static void draw_bar(int x, int y, int w, int h, int pct, uint32_t fg) {
-    fill_rect(x, y, w, h, 0xff0c1015);
-    draw_border(x, y, w, h, 2, C_BORDER);
-    if (pct < 0) pct = 0;
-    if (pct > 100) pct = 100;
-    int fw = (w - 4) * pct / 100;
-    if (fw > 0) fill_rect(x + 2, y + 2, fw, h - 4, fg);
+    ui_round_rect(x, y, w, h, h / 2, C_BORDER);
+    int filled = pct >= 100 ? w : w * pct / 100;
+    if (filled > 0)
+        ui_round_rect(x, y, filled, h, (filled < h ? filled : h) / 2, fg);
 }
 
 static unsigned long long read_block_bytes(const char *bname) {
@@ -354,6 +351,8 @@ static unsigned long long read_block_bytes(const char *bname) {
 }
 
 static void dim_screen(void);
+static void ui_paragraph(int x, int y, const char *text, int width, int rows, uint32_t color);
+static int update_panel_brightness(int dimmed);
 #include "silex-ui-pages.h"
 
 static int ui_saved_logs_available(const char *path) {
@@ -371,7 +370,59 @@ static int ui_saved_logs_available(const char *path) {
 }
 
 static int ui_home_items(void) {
-    return ui_saved_logs_available("/sys/fs/pstore") ? 7 : 6;
+    return ui_saved_logs_available("/sys/fs/pstore") ? 8 : 7;
+}
+
+static char g_capture_status[80];
+
+static void ui_bmp_u32(unsigned char *field, uint32_t value) {
+    for (int i = 0; i < 4; i++) field[i] = value >> (8 * i);
+}
+
+static int ui_write_screenshot(FILE *file) {
+    if (g_fb.w <= 0 || g_fb.h <= 0) return 0;
+    uint64_t stride = ((uint64_t)g_fb.w * 3 + 3) & ~(uint64_t)3;
+    if (stride > (UINT32_MAX - 54) / (uint32_t)g_fb.h) return 0;
+    uint32_t size = stride * g_fb.h;
+    unsigned char header[54] = { 'B', 'M' };
+    ui_bmp_u32(header + 2, sizeof(header) + size);
+    ui_bmp_u32(header + 10, sizeof(header));
+    ui_bmp_u32(header + 14, 40);
+    ui_bmp_u32(header + 18, g_fb.w);
+    ui_bmp_u32(header + 22, -(uint32_t)g_fb.h); /* Top-down rows. */
+    header[26] = 1;
+    header[28] = 24;
+    ui_bmp_u32(header + 34, size);
+
+    unsigned char *pixels = calloc(1, stride);
+    if (!pixels) return 0;
+    int ok = fwrite(header, sizeof(header), 1, file) == 1;
+    for (int y = 0; ok && y < g_fb.h; y++) {
+        const uint32_t *row = (const uint32_t *)(g_fb.presented + (size_t)y * g_fb.f.line_length);
+        for (int x = 0; x < g_fb.w; x++) {
+            size_t offset = (size_t)x * 3;
+            pixels[offset] = row[x];
+            pixels[offset + 1] = row[x] >> 8;
+            pixels[offset + 2] = row[x] >> 16;
+        }
+        ok = fwrite(pixels, stride, 1, file) == 1;
+    }
+    free(pixels);
+    return ok;
+}
+
+static void ui_capture_screen(void) {
+    if (!g_fb.presented_valid || g_sleeping) return;
+    char path[] = "/tmp/silex-screen-XXXXXX.bmp";
+    int fd = mkstemps(path, 4);
+    FILE *file = fd < 0 ? NULL : fdopen(fd, "wb");
+    int ok = 0;
+    if (file) {
+        ok = ui_write_screenshot(file);
+        if (fclose(file)) ok = 0;
+    } else if (fd >= 0) close(fd);
+    if (!ok && fd >= 0) unlink(path);
+    snprintf(g_capture_status, sizeof(g_capture_status), ok ? "Saved %s" : "Screenshot failed", path);
 }
 
 static void draw_home(void) {
@@ -383,7 +434,7 @@ static void draw_home(void) {
     read_net_str(network, sizeof(network));
     ui_label(28, 30, clock, 12, C_MUTED);
     ui_label(g_fb.w - 220, 30, battery, 13, C_TEXT);
-    ui_text(28, 108, "silex recovery", &ui_title, C_TEXT);
+    ui_text(28, 108, "Silex Recovery", &ui_title, C_TEXT);
     ui_button(g_fb.w - 180, 104, 156, 64, "Screen off", g_home_focus == 4);
     char version[80] = "development";
     FILE *version_file = fopen("/run/recovery-version", "r");
@@ -391,7 +442,7 @@ static void draw_home(void) {
         if (fgets(version, sizeof(version), version_file)) version[strcspn(version, "\r\n")] = 0;
         fclose(version_file);
     }
-    snprintf(text, sizeof(text), "recovery  %s", version);
+    snprintf(text, sizeof(text), "Version %s", version);
     ui_label(30, 186, text, 36, C_MUTED);
     struct utsname uts;
     uname(&uts);
@@ -401,18 +452,19 @@ static void draw_home(void) {
     unsigned long used, total;
     update_cpu_mem(&cpu, &memory, &used, &total);
     int width = (g_fb.w - 72) / 2;
-    ui_round_rect(24, 320, width, 178, 16, C_CARD);
-    ui_round_rect(48 + width, 320, width, 178, 16, C_CARD);
+    ui_round_rect(24, 320, width, 178, 36, C_CARD);
+    ui_round_rect(48 + width, 320, width, 178, 36, C_CARD);
     ui_label(44, 340, "CPU", 12, C_MUTED);
     snprintf(text, sizeof(text), "%d%%", cpu);
     ui_text(44, 390, text, &ui_title, C_TEXT);
     draw_bar(44, 470, width - 40, 8, cpu, C_ACCENT);
-    ui_label(68 + width, 340, "MEMORY", 12, C_MUTED);
+    ui_label(68 + width, 340, "Memory", 12, C_MUTED);
     snprintf(text, sizeof(text), "%lu / %lu MB", used, total);
     ui_label(68 + width, 402, text, (width - 40) / 16, C_TEXT);
-    draw_bar(68 + width, 470, width - 40, 8, memory, C_ACCENT);
-    ui_round_rect(24, 526, g_fb.w - 48, 470, 16, C_CARD);
-    ui_label(44, 548, "STORAGE  >", 24, g_home_focus == 5 ? C_ACCENT : C_MUTED);
+    draw_bar(68 + width, 470, width - 40, 8, memory, C_TERTIARY);
+    ui_round_rect(24, 526, g_fb.w - 48, 470, 40, C_CARD);
+    ui_text(g_fb.w - 75, 548, ">", &ui_regular, C_ACCENT);
+    ui_label(44, 548, "Storage", 24, g_home_focus == 5 ? C_ACCENT : C_MUTED);
     const char *labels[] = { "userdata", "super", "cache", "boot", "recovery", "para" };
     for (int i = 0; i < 6; i++) {
         char path[160], target[160];
@@ -429,7 +481,7 @@ static void draw_home(void) {
             size = read_block_bytes(name ? name + 1 : target);
         }
         ui_label(44, 612 + i * 58, i == 5 ? "misc / para" : labels[i], 16, C_TEXT);
-        const char *mode = i >= 3 ? "raw" : i == 1 && access("/dev/mapper/silex-files-system", F_OK) == 0 ? "mapped RO" : ui_block_mount_mode(path);
+        const char *mode = i >= 3 ? "raw" : i == 1 && ui_system_mapping_exists() ? "mapped RO" : ui_block_mount_mode(path);
         if (size >= 1024 * 1024) snprintf(text, sizeof(text), "%llu MB / %s", size / (1024 * 1024), mode);
         else if (size) snprintf(text, sizeof(text), "%llu KiB / %s", size / 1024, mode);
         else snprintf(text, sizeof(text), "Unavailable");
@@ -440,15 +492,40 @@ static void draw_home(void) {
     int has_touch = 0;
     for (int i = 0; i < g_ninputs; i++) if (g_inputs[i].is_touch && g_inputs[i].fd >= 0) has_touch = 1;
     ui_label(30, 1078, has_touch ? "Touch / Volume keys / Power confirm" : "KEY-ONLY: Volume select / Power confirm", 42, C_MUTED);
-    ui_button(24, 1150, g_fb.w - 48, 100,
+    ui_primary_button(24, 1150, g_fb.w - 48, 100,
               g_task.active ? "View running task" : "Install via ADB sideload", g_home_focus == 3);
     if (ui_saved_logs_available("/sys/fs/pstore"))
         ui_button(24, 1270, g_fb.w - 48, 70, "Saved logs (may be from older boot)", g_home_focus == 6);
+    ui_button(24, 1350, 210, 64, "Screenshot", g_home_focus == ui_home_items() - 1);
+    ui_label(250, 1365, g_capture_status, (g_fb.w - 274) / 10, C_MUTED);
+    fill_rect(0, g_fb.h - 162, g_fb.w, 162, C_CARD);
     int button_width = (g_fb.w - 80) / 3;
     const char *actions[] = { "Files", "Terminal", "Reboot" };
-    for (int i = 0; i < 3; i++)
-        ui_button(24 + i * (button_width + 16), g_fb.h - 140, button_width, 100,
-                  actions[i], g_home_focus == i);
+    for (int i = 0; i < 3; i++) {
+        int center = 24 + i * (button_width + 16) + button_width / 2;
+        int y = g_fb.h - 112;
+        int focused = g_home_focus == i;
+        uint32_t ink = focused ? C_TEXT : C_MUTED;
+        uint32_t surface = focused ? C_ACCENT_DK : C_CARD;
+        if (focused) ui_round_rect(center - 66, y - 32, 132, 64, 32, surface);
+        if (i == 0) {
+            ui_round_rect(center - 21, y - 17, 21, 15, 4, ink);
+            ui_round_rect(center - 21, y - 11, 42, 28, 5, ink);
+        } else if (i == 1) {
+            ui_round_rect(center - 23, y - 17, 46, 34, 6, ink);
+            ui_round_rect(center - 19, y - 13, 38, 26, 3, surface);
+            for (int k = -7; k <= 7; k++)
+                fill_rect(center - 7 - abs(k), y + k, 5, 2, ink);
+            fill_rect(center + 1, y + 6, 12, 3, ink);
+        } else {
+            ui_round_rect(center - 19, y - 17, 38, 38, 19, ink);
+            ui_round_rect(center - 15, y - 13, 30, 30, 15, surface);
+            fill_rect(center - 8, y - 18, 16, 12, surface);
+            ui_round_rect(center - 2, y - 22, 5, 22, 2, ink);
+        }
+        ui_text(center - ui_text_width(&ui_regular, actions[i]) / 2, y + 40,
+                actions[i], &ui_regular, ink);
+    }
 }
 
 #include "silex-ui-storage.h"
@@ -474,8 +551,8 @@ static void draw_reboot(void) {
     draw_home();
     dim_screen();
     int mx = 64, my = 320, mw = g_fb.w - 128, mh = 780;
-    ui_round_rect(mx, my, mw, mh, 16, C_BG);
-    ui_text(mx + 28, my + 24, "Reboot to", &ui_regular, C_TEXT);
+    ui_round_rect(mx, my, mw, mh, 52, C_HIGH);
+    ui_text(mx + 28, my + 18, "Reboot to", &ui_title, C_TEXT);
 
     const char *items[6] = {
         "System",
@@ -500,8 +577,8 @@ static void draw_reboot(void) {
         uint32_t bg = sel ? C_ACCENT_DK : C_CARD;
         uint32_t bd = sel ? C_ACCENT : C_BORDER;
         uint32_t fg = is_na ? C_MUTED : (i == 4 ? C_DANGER : (sel ? C_ACCENT : C_TEXT));
-        ui_round_rect(mx + 28, iy, mw - 56, 86, 12, bd);
-        ui_round_rect(mx + 30, iy + 2, mw - 60, 82, 10, bg);
+        ui_round_rect(mx + 28, iy, mw - 56, 86, 43, bd);
+        ui_round_rect(mx + 30, iy + 2, mw - 60, 82, 41, bg);
         ui_text(mx + (mw - ui_text_width(&ui_regular, items[i])) / 2,
                 iy + (86 - ui_regular.height) / 2, items[i], &ui_regular, fg);
     }
@@ -744,24 +821,23 @@ static const struct vkey *kb_row_ptr(int row) {
 }
 
 static void draw_term(void) {
-    fill_rect(0, 0, g_fb.w, g_fb.h, C_BLACK);
+    fill_rect(0, 0, g_fb.w, g_fb.h, C_BG);
 
-    /* Fixed top bar */
-    fill_rect(0, 48, g_fb.w, 72, C_CARD);
-    draw_border(0, 48, g_fb.w, 72, 2, C_BORDER);
+    ui_round_rect(8, 48, g_fb.w - 16, 72, 32, C_CARD);
     int keys = !ui_has_touch();
-    ui_label(18, 4, keys ? "Terminal / KEY-ONLY" : "Terminal", 28, C_MUTED);
+    ui_text(18, 8, keys ? "Terminal / KEY-ONLY" : "Terminal", &ui_regular, C_TEXT);
     char status[64];
     if (g_term.scroll_offset) snprintf(status, sizeof(status), "History: %d lines", g_term.scroll_offset);
     else snprintf(status, sizeof(status), "Live output");
-    ui_label(400, 4, status, 20, C_MUTED);
+    ui_label(g_fb.w - 248, 8, status, 16, g_term.scroll_offset ? C_MUTED : C_ACCENT);
     ui_button(12, 56, 148, 56, "< Home", keys && g_term.key_focus == 0);
     ui_button(172, 56, 96, 56, "PgUp", keys && g_term.key_focus == 1);
     ui_button(280, 56, 96, 56, "PgDn", keys && g_term.key_focus == 2);
     ui_button(388, 56, 96, 56, "Live", keys && g_term.key_focus == 3);
-    ui_button(g_fb.w - 132, 56, 120, 56, "KB", keys ? g_term.key_focus == 4 : g_term.kb_visible);
+    ui_button(g_fb.w - 166, 56, 154, 56, "Keyboard", keys ? g_term.key_focus == 4 : g_term.kb_visible);
 
-    /* Terminal canvas */
+    int output_bottom = g_term.kb_visible ? 1060 : g_fb.h;
+    ui_round_rect(8, 124, g_fb.w - 16, output_bottom - 128, 24, C_BLACK);
     for (int r = 0; r < g_term.rows; r++) {
         struct term_cell *ln = term_display_line_at(r);
         int py = 128 + r * 32;
@@ -776,7 +852,7 @@ static void draw_term(void) {
     /* Virtual Keyboard (y = 1060..1580, 5 rows) */
     if (g_term.kb_visible) {
         int ky0 = 1060;
-        fill_rect(0, ky0, g_fb.w, g_fb.h - ky0, 0xff141820);
+        ui_round_rect(0, ky0, g_fb.w, g_fb.h - ky0, 14, C_CARD);
         int key_index = 5;
         for (int r = 0; r < 5; r++) {
             const struct vkey *row = kb_row_ptr(r);
@@ -790,11 +866,12 @@ static void draw_term(void) {
                 uint32_t bg = (row[k].special == SP_ENT) ? C_KEY_ENT :
                               (act ? C_ACCENT_DK : (row[k].special != SP_NONE && row[k].special != SP_SPC ? C_KEY_FN : C_KEY_BG));
                 int selected = keys && g_term.key_focus == key_index++;
-                uint32_t bd = act || selected ? C_ACCENT : C_BORDER;
-                fill_rect(x, ry, kw, 90, bg);
-                draw_border(x, ry, kw, 90, 2, bd);
+                uint32_t bd = act || selected ? C_ACCENT : bg;
+                ui_round_rect(x, ry, kw, 90, 22, bd);
+                ui_round_rect(x + 2, ry + 2, kw - 4, 86, 20, bg);
                 const char *txt = (g_term.shift_sticky && row[k].shf) ? row[k].shf : row[k].lbl;
-                draw_text_center(x, ry, kw, 90, txt, 1, act ? C_ACCENT : C_TEXT);
+                ui_text(x + (kw - ui_text_width(&ui_regular, txt)) / 2, ry + 30,
+                        txt, &ui_regular, act ? C_ACCENT : C_TEXT);
                 x += kw + 4;
             }
         }
@@ -818,8 +895,12 @@ static void render_ui(void) {
     else if (g_view == VIEW_FILE_INFO) draw_file_info();
     else if (g_view == VIEW_PACKAGE) draw_package();
     else if (g_view == VIEW_IMAGE) draw_image();
+    else if (g_view == VIEW_PC_FILES) draw_pc_files();
     if (g_sideload_dialog) draw_sideload_options();
-    if (g_idle_sec >= 30) dim_screen();
+    if (g_fb.fd >= 0) {
+        int dimmed = g_idle_sec >= 30;
+        if (!update_panel_brightness(dimmed) && dimmed) dim_screen();
+    }
     fb_present();
     clock_gettime(CLOCK_MONOTONIC, &end);
     g_fb.render_us += (unsigned long long)((end.tv_sec - begin.tv_sec) * 1000000LL + (end.tv_nsec - begin.tv_nsec) / 1000);
@@ -833,7 +914,7 @@ static void render_ui(void) {
                 input_devices++;
                 touch_devices += !!g_inputs[i].is_touch;
             }
-            const char *views[] = { "home", "reboot", "terminal", "files", "viewer", "busy", "storage", "properties", "package", "image" };
+            const char *views[] = { "home", "reboot", "terminal", "files", "viewer", "busy", "storage", "properties", "package", "image", "pc-files" };
             fprintf(stats, "view=%s\ntouch_devices=%d\ninput_devices=%d\nhome_focus=%d\nfile_focus=%d\nterminal_key_focus=%d\n",
                     views[g_view], touch_devices, input_devices, g_home_focus, g_file_focus, g_term.key_focus);
             fprintf(stats, "home_items=%d\n", ui_home_items());
@@ -922,6 +1003,11 @@ static int write_bcb_label(const char *bcb) {
 }
 
 static void do_power_action(int idx) {
+    char install_id[sizeof(g_task.id)] = "";
+    if (g_view == VIEW_BUSY) {
+        if (idx != 0 || !ui_install_can_reboot()) return;
+        snprintf(install_id, sizeof(install_id), "%s", g_task.id);
+    }
     ui_task_read();
     const char *bcb = NULL;
     const char *msg = "Rebooting...";
@@ -936,6 +1022,14 @@ static void do_power_action(int idx) {
     if (g_task.active || silex_operation_lock(power_locks) < 0) {
         g_view = VIEW_BUSY;
         return;
+    }
+    if (install_id[0]) {
+        ui_task_read();
+        if (strcmp(install_id, g_task.id) || !ui_install_can_reboot()) {
+            silex_operation_unlock(power_locks);
+            snprintf(g_notice, sizeof(g_notice), "Install result changed; review the current task");
+            return;
+        }
     }
 
     ui_plog("do_power_action: idx=%d bcb=%s poweroff=%d", idx, bcb ? bcb : "none", is_poweroff);
@@ -1063,7 +1157,9 @@ static void handle_tap(int x, int y, int epfd) {
             else if (action == 2) { g_reboot_focus = 0; g_view = VIEW_REBOOT; }
         } else if (y >= 1150 && y <= 1250) {
             if (g_task.active) ui_busy_open();
-            else { g_format_data = g_replace_super = g_install_confirm = g_dialog_focus = 0; g_sideload_dialog = 1; }
+            else { g_sideload_wipe_cache = g_sideload_check = g_format_data = g_replace_super = g_install_confirm = g_dialog_focus = 0; g_sideload_dialog = 1; }
+        } else if (x >= 24 && x < 234 && y >= 1350 && y < 1414) {
+            ui_capture_screen();
         } else if (y >= 1270 && y <= 1340 && ui_saved_logs_available("/sys/fs/pstore")) {
             ui_files_open("/sys/fs/pstore");
         } else if (y >= 526 && y < 996) {
@@ -1091,7 +1187,7 @@ static void handle_tap(int x, int y, int epfd) {
             else if (x >= 172 && x < 268) term_toolbar_action(1);
             else if (x >= 280 && x < 376) term_toolbar_action(2);
             else if (x >= 388 && x < 484) term_toolbar_action(3);
-            else if (x >= g_fb.w - 132) term_toolbar_action(4);
+            else if (x >= g_fb.w - 166 && x < g_fb.w - 12) term_toolbar_action(4);
             return;
         }
         if (g_term.kb_visible && y >= 1060) {
@@ -1136,9 +1232,10 @@ static void handle_key(uint16_t code, int32_t val, int epfd) {
             else if (g_home_focus == 2) { g_reboot_focus = 0; g_view = VIEW_REBOOT; }
             else if (g_home_focus == 3) {
                 if (g_task.active) ui_busy_open();
-                else { g_sideload_dialog = 1; g_dialog_focus = g_install_confirm = g_format_data = g_replace_super = 0; }
+                else { g_sideload_dialog = 1; g_sideload_wipe_cache = g_sideload_check = g_dialog_focus = g_install_confirm = g_format_data = g_replace_super = 0; }
             } else if (g_home_focus == 4) set_screen_sleep(1);
             else if (g_home_focus == 5) ui_storage_open(0);
+            else if (g_home_focus == count - 1) ui_capture_screen();
             else ui_files_open("/sys/fs/pstore");
         }
     } else if (g_view == VIEW_REBOOT) {
@@ -1246,7 +1343,47 @@ static int screen_auto_sleep_due(void) {
 }
 static int g_bl_fd = -1;
 
+/* Use the LCD backlight class where the kernel exposes adjustable brightness.
+   GPIO-only builds retain software dimming and hardware on/off. */
+static int update_panel_brightness(int dimmed) {
+    static char brightness[PATH_MAX];
+    static int normal, applied = -1;
+    if (!brightness[0]) {
+        DIR *entries = opendir("/sys/class/backlight");
+        if (!entries) return 0;
+        struct dirent *entry;
+        while ((entry = readdir(entries))) {
+            if (entry->d_name[0] == '.') continue;
+            char path[PATH_MAX];
+            snprintf(path, sizeof(path), "/sys/class/backlight/%s/max_brightness", entry->d_name);
+            FILE *file = fopen(path, "r");
+            if (!file) continue;
+            int maximum = 0;
+            int valid = fscanf(file, "%d", &maximum) == 1;
+            fclose(file);
+            if (!valid || maximum < 2 || maximum > 1000000) continue;
+            snprintf(path, sizeof(path), "/sys/class/backlight/%s/brightness", entry->d_name);
+            if (access(path, W_OK)) continue;
+            normal = maximum * 60 / 100;
+            if (normal < 2) normal = 2;
+            snprintf(brightness, sizeof(brightness), "%s", path);
+            break;
+        }
+        closedir(entries);
+        if (!brightness[0]) return 0;
+    }
+    if (applied == dimmed) return 1;
+    FILE *file = fopen(brightness, "w");
+    if (!file) return 0;
+    int value = dimmed < 0 ? 0 : dimmed ? (normal + 2) / 3 : normal;
+    int written = fprintf(file, "%d\n", value);
+    if (fclose(file) || written < 0) return 0;
+    applied = dimmed;
+    return 1;
+}
+
 static void set_backlight_gpio(int on) {
+    if (update_panel_brightness(on ? 0 : -1)) return;
     if (g_bl_fd < 0) {
         int cfd = open("/dev/gpiochip0", O_RDONLY);
         if (cfd >= 0) {
@@ -1319,6 +1456,7 @@ int main(int argc, char **argv) {
         if (!g_fb.back) return 1;
         if (!strcmp(argv[2], "files")) ui_files_open(argc > 4 ? argv[4] : "/tmp");
         else if (!strcmp(argv[2], "sideload")) g_sideload_dialog = 1;
+        else if (!strcmp(argv[2], "terminal")) g_view = VIEW_TERM;
         else if (!strcmp(argv[2], "reboot")) g_view = VIEW_REBOOT;
         else if (!strcmp(argv[2], "storage")) ui_storage_open(0);
         else if (!strcmp(argv[2], "properties")) {

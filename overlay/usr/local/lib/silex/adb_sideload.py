@@ -115,7 +115,13 @@ def main():
             with SideloadFile(protocol_in, protocol_out, size, block_size) as source:
                 with zipfile.ZipFile(source) as archive:
                     report(describe(archive))
-                    run_archive(archive, options["check"], options["replace_super"], options["format_data"])
+                    arguments = (archive, options["check"], options["replace_super"], options["format_data"])
+                    if options.get("wipe_cache"):
+                        if options.get("require_confirm") is not True:
+                            raise ValueError("Double wipe requires final confirmation")
+                        run_archive(*arguments, wipe_cache=True)
+                    else:
+                        run_archive(*arguments)
             result["success"] = True
     except Exception as error:
         result["error"] = str(error)

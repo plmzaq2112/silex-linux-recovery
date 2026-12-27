@@ -10,5 +10,6 @@ fi
 
 # Resolve ARM64 packages using the staged Alpine release and its trusted keys.
 # Build hosts cannot run ARM64 APK maintainer scripts during this step.
-"$apk" --root "$staging" --arch aarch64 --no-cache --no-scripts add python3 py3-brotli
+"$apk" --root "$staging" --arch aarch64 --no-cache --no-scripts add python3 py3-brotli cryptsetup
 test -x "$staging/usr/bin/python3"
+test -x "$staging/sbin/cryptsetup"

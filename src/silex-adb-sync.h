@@ -2,6 +2,7 @@
 #include <dirent.h>
 #include <sys/socket.h>
 #include <utime.h>
+#include "silex-fscrypt.h"
 
 static char *sync_temporary;
 
@@ -56,10 +57,17 @@ static int sync_send(char *path) {
     }
     uint8_t buffer[65536];
     int result = -1;
-    for (;;) {
+    const char *access_error = silex_fscrypt_access_error(fd);
+    if (access_error) sync_fail(access_error);
+    while (!access_error) {
         struct { char id[4]; uint32_t size; } header;
         if (read_exact(STDIN_FILENO, &header, sizeof(header)) < 0) break;
         if (memcmp(header.id, "DONE", 4) == 0) {
+            access_error = silex_fscrypt_access_error(fd);
+            if (access_error) {
+                sync_fail(access_error);
+                break;
+            }
             struct timespec times[2] = {
                 { .tv_sec = header.size }, { .tv_sec = header.size }
             };
@@ -96,6 +104,11 @@ static int sync_receive(const char *path) {
         close(fd);
         return sync_fail("Only regular file downloads are supported");
     }
+    const char *access_error = silex_fscrypt_access_error(fd);
+    if (access_error) {
+        close(fd);
+        return sync_fail(access_error);
+    }
     uint8_t buffer[65536];
     ssize_t count;
     int result = 0;
@@ -117,6 +130,11 @@ static int sync_receive(const char *path) {
 static int sync_list(const char *path) {
     DIR *directory = opendir(path);
     if (!directory) return sync_fail(strerror(errno));
+    const char *access_error = silex_fscrypt_access_error(dirfd(directory));
+    if (access_error) {
+        closedir(directory);
+        return sync_fail(access_error);
+    }
     struct dirent *entry;
     int result = 0;
     while ((entry = readdir(directory))) {

@@ -1,0 +1,669 @@
+--- a/common/include/imsg_log.h
++++ b/common/include/imsg_log.h
+@@ -38,10 +38,7 @@
+ 
+ static inline unsigned long now_ms(void)
+ {
+-	struct timeval now_time;
+-
+-	do_gettimeofday(&now_time);
+-	return ((now_time.tv_sec * 1000000) + now_time.tv_usec)/1000;
++	return ktime_get_real_ns() / NSEC_PER_MSEC;
+ }
+ 
+ #define IMSG_PRINTK(fmt, ...)           pr_info(fmt, ##__VA_ARGS__)
+--- a/common/include/tee_drv.h
++++ b/common/include/tee_drv.h
+@@ -283,23 +283,23 @@
+ 	}
+ }
+ 
+-struct tee_context *tee_client_open_context(struct tee_context *start,
++struct tee_context *isee_client_open_context(struct tee_context *start,
+ 			int (*match)(struct tee_ioctl_version_data *,
+ 				const void *),
+ 			const void *data, struct tee_ioctl_version_data *vers);
+ 
+-void tee_client_close_context(struct tee_context *ctx);
++void isee_client_close_context(struct tee_context *ctx);
+ 
+-void tee_client_get_version(struct tee_context *ctx,
++void isee_client_get_version(struct tee_context *ctx,
+ 			struct tee_ioctl_version_data *vers);
+ 
+-int tee_client_open_session(struct tee_context *ctx,
++int isee_client_open_session(struct tee_context *ctx,
+ 			struct tee_ioctl_open_session_arg *arg,
+ 			struct tee_param *param);
+ 
+-int tee_client_close_session(struct tee_context *ctx, u32 session);
++int isee_client_close_session(struct tee_context *ctx, u32 session);
+ 
+-int tee_client_invoke_func(struct tee_context *ctx,
++int isee_client_invoke_func(struct tee_context *ctx,
+ 			struct tee_ioctl_invoke_arg *arg,
+ 			struct tee_param *param);
+ 
+--- a/tee/soter/core.c
++++ b/tee/soter/core.c
+@@ -277,6 +277,6 @@
+ 
+ MODULE_AUTHOR("Microtrust");
+ MODULE_DESCRIPTION("Soter driver");
+-MODULE_SUPPORTED_DEVICE("");
++
+ MODULE_VERSION("1.0");
+ MODULE_LICENSE("GPL v2");
+--- a/tee/tee_client_api.c
++++ b/tee/tee_client_api.c
+@@ -20,6 +20,7 @@
+ #define IMSG_TAG "[tz_driver]"
+ #include <imsg_log.h>
+ 
++#include <tee_drv.h>
+ #include "tee_private.h"
+ #include "tee.h"
+ 
+@@ -27,30 +28,118 @@
+ #define TEEC_MAX_DEV_SEQ	10
+ #define DEFAULT_CAPABILITY "bta_loader"
+ 
+-static inline long ioctl(struct file *filp, unsigned int cmd, void *arg)
+-{
+-	long ret;
+-	mm_segment_t old_fs;
+-
+-	if (!filp)
+-		return -EBADF;
+-
+-	old_fs = get_fs();
+-	set_fs(KERNEL_DS);
+-
+-#ifdef CONFIG_COMPAT
+-	ret = filp->f_op->compat_ioctl(filp, cmd, (unsigned long)arg);
+-#else
+-	ret = filp->f_op->unlocked_ioctl(filp, cmd, (unsigned long)arg);
+-#endif
+-	set_fs(old_fs);
+-
+-	return ret;
+-}
++/* Kernel callers own these buffers. Keep the userspace ioctl path separate. */
++static int teec_call(struct tee_context *ctx, unsigned int cmd,
++                     struct tee_ioctl_buf_data *buf)
++{
++    struct tee_param params[TEEC_CONFIG_PAYLOAD_REF_COUNT] = {};
++    struct tee_ioctl_open_session_arg *open_arg = (void *)(uintptr_t)buf->buf_ptr;
++    struct tee_ioctl_invoke_arg *invoke = (void *)open_arg;
++    bool opening = cmd == TEE_IOC_OPEN_SESSION;
++    struct tee_ioctl_param *ip;
++    unsigned int i;
++    int ret = -EINVAL;
++
++    if (buf->buf_len != (opening ? sizeof(*open_arg) : sizeof(*invoke)) +
++                        sizeof(*ip) * ARRAY_SIZE(params))
++        return -EINVAL;
++    if ((opening ? open_arg->num_params : invoke->num_params) != ARRAY_SIZE(params))
++        return -EINVAL;
++    ip = opening ? open_arg->params : invoke->params;
++    for (i = 0; i < ARRAY_SIZE(params); ++i) {
++        struct tee_shm *shm;
++        struct tee_param *p = &params[i];
++
++        p->attr = ip[i].attr;
++        switch (p->attr) {
++        case TEE_IOCTL_PARAM_ATTR_TYPE_NONE:
++        case TEE_IOCTL_PARAM_ATTR_TYPE_VALUE_OUTPUT:
++            break;
++        case TEE_IOCTL_PARAM_ATTR_TYPE_VALUE_INPUT:
++        case TEE_IOCTL_PARAM_ATTR_TYPE_VALUE_INOUT:
++            p->u.value.a = ip[i].a;
++            p->u.value.b = ip[i].b;
++            p->u.value.c = ip[i].c;
++            break;
++        case TEE_IOCTL_PARAM_ATTR_TYPE_MEMREF_INPUT:
++        case TEE_IOCTL_PARAM_ATTR_TYPE_MEMREF_OUTPUT:
++        case TEE_IOCTL_PARAM_ATTR_TYPE_MEMREF_INOUT:
++            shm = isee_shm_get_from_id(ctx, ip[i].c);
++            if (IS_ERR(shm)) {
++                ret = PTR_ERR(shm);
++                goto out;
++            }
++            p->u.memref.shm = shm;
++            if (ip[i].a > shm->size || ip[i].b > shm->size - ip[i].a)
++                goto out;
++            p->u.memref.shm_offs = ip[i].a;
++            p->u.memref.size = ip[i].b;
++            break;
++        default:
++            goto out;
++        }
++    }
++    ret = opening ? isee_client_open_session(ctx, open_arg, params) :
++                    isee_client_invoke_func(ctx, invoke, params);
++out:
++    for (i = 0; i < ARRAY_SIZE(params); ++i) {
++        struct tee_param *p = &params[i];
+ 
+-static inline int close(int fd)
+-{
+-	return __close_fd(current->files, fd);
++        if (tee_param_is_memref(p)) {
++            if (!ret && p->attr != TEE_IOCTL_PARAM_ATTR_TYPE_MEMREF_INPUT)
++                ip[i].b = p->u.memref.size;
++            if (p->u.memref.shm)
++                isee_shm_put(p->u.memref.shm);
++        } else if (!ret && (p->attr == TEE_IOCTL_PARAM_ATTR_TYPE_VALUE_OUTPUT ||
++                            p->attr == TEE_IOCTL_PARAM_ATTR_TYPE_VALUE_INOUT)) {
++            ip[i].a = p->u.value.a;
++            ip[i].b = p->u.value.b;
++            ip[i].c = p->u.value.c;
++        }
++    }
++    return ret;
++}
++
++static long teec_request(struct file *file, unsigned int cmd, void *arg)
++{
++    struct tee_context *ctx;
++    struct tee_ioctl_shm_alloc_data *alloc = arg;
++    struct tee_ioctl_cancel_arg *cancel = arg;
++    struct tee_ioctl_set_hostname_arg *hostname = arg;
++    struct tee_shm *shm;
++    int fd;
++
++    if (!file || !file->private_data)
++        return -EBADF;
++    ctx = file->private_data;
++    switch (cmd) {
++    case TEE_IOC_SET_HOSTNAME:
++        strscpy(ctx->hostname, hostname->hostname, sizeof(ctx->hostname));
++        return 0;
++    case TEE_IOC_SHM_ALLOC:
++        if (alloc->flags)
++            return -EINVAL;
++        shm = isee_shm_alloc(ctx, alloc->size, TEE_SHM_MAPPED | TEE_SHM_DMA_BUF);
++        if (IS_ERR(shm))
++            return PTR_ERR(shm);
++        alloc->id = shm->id;
++        alloc->size = shm->size;
++        alloc->flags = shm->flags;
++        fd = isee_shm_get_fd(shm);
++        isee_shm_put(shm);
++        return fd;
++    case TEE_IOC_OPEN_SESSION:
++    case TEE_IOC_INVOKE:
++        return teec_call(ctx, cmd, arg);
++    case TEE_IOC_CLOSE_SESSION:
++        return isee_client_close_session(ctx, ((struct tee_ioctl_close_session_arg *)arg)->session);
++    case TEE_IOC_CANCEL:
++        if (!ctx->teedev->desc->ops->cancel_req)
++            return -EOPNOTSUPP;
++        return ctx->teedev->desc->ops->cancel_req(ctx, cancel->cancel_id, cancel->session);
++    default:
++        return -EOPNOTSUPP;
++    }
+ }
+ 
+ static DEFINE_MUTEX(teec_mutex);
+@@ -67,16 +156,12 @@
+ 
+ static struct file *teec_open_dev(const char *devname, const char *capabilities)
+ {
+-	mm_segment_t old_fs;
+ 	struct file *file;
+ 	struct tee_ioctl_set_hostname_arg arg;
+ 	int err;
+ 
+-	old_fs = get_fs();
+-	set_fs(KERNEL_DS);
+ 
+ 	file = filp_open(devname, O_RDWR, 0);
+-	set_fs(old_fs);
+ 
+ 	if (IS_ERR_OR_NULL(file))
+ 		return file;
+@@ -93,7 +178,7 @@
+ 				TEE_MAX_HOSTNAME_SIZE-1);
+ 	}
+ 
+-	err = ioctl(file, TEE_IOC_SET_HOSTNAME, &arg);
++	err = teec_request(file, TEE_IOC_SET_HOSTNAME, &arg);
+ 	if (err) {
+ 		IMSG_ERROR("TEE_IOC_SET_HOSTNAME failed\n");
+ 		goto exit;
+@@ -113,7 +198,7 @@
+ 
+ 	memset(&data, 0, sizeof(data));
+ 	data.size = size;
+-	shm_fd = ioctl(fd, TEE_IOC_SHM_ALLOC, &data);
++	shm_fd = teec_request(fd, TEE_IOC_SHM_ALLOC, &data);
+ 	if (shm_fd < 0)
+ 		return -1;
+ 	*id = data.id;
+@@ -511,7 +596,7 @@
+ 		goto out_free_temp_refs;
+ 	}
+ 
+-	rc = ioctl(ctx->fd, TEE_IOC_OPEN_SESSION, &buf_data);
++	rc = teec_request(ctx->fd, TEE_IOC_OPEN_SESSION, &buf_data);
+ 	if (rc) {
+ 		IMSG_ERROR("TEE_IOC_OPEN_SESSION failed");
+ 		eorig = TEEC_ORIGIN_COMMS;
+@@ -543,7 +628,7 @@
+ 		return;
+ 
+ 	arg.session = session->session_id;
+-	if (ioctl(session->ctx->fd, TEE_IOC_CLOSE_SESSION, &arg))
++	if (teec_request(session->ctx->fd, TEE_IOC_CLOSE_SESSION, &arg))
+ 		IMSG_ERROR("Failed to close session 0x%x",
+ 				session->session_id);
+ }
+@@ -592,7 +677,7 @@
+ 		goto out_free_temp_refs;
+ 	}
+ 
+-	rc = ioctl(session->ctx->fd, TEE_IOC_INVOKE, &buf_data);
++	rc = teec_request(session->ctx->fd, TEE_IOC_INVOKE, &buf_data);
+ 	if (rc) {
+ 		IMSG_ERROR("TEE_IOC_INVOKE failed");
+ 		eorig = TEEC_ORIGIN_COMMS;
+@@ -632,7 +717,7 @@
+ 	arg.session = session->session_id;
+ 	arg.cancel_id = 0;
+ 
+-	ret = ioctl(session->ctx->fd, TEE_IOC_CANCEL, &arg);
++	ret = teec_request(session->ctx->fd, TEE_IOC_CANCEL, &arg);
+ 	if (ret)
+ 		IMSG_ERROR("TEE_IOC_CANCEL: %d", ret);
+ }
+@@ -660,9 +745,9 @@
+ 	if (fd < 0)
+ 		return TEEC_ERROR_OUT_OF_MEMORY;
+ 	dma_buf = dma_buf_get(fd);
+-	close(fd);
++	close_fd(fd);
+ 
+-	if (!dma_buf) {
++	if (IS_ERR_OR_NULL(dma_buf)) {
+ 		shm->id = -1;
+ 		return TEEC_ERROR_OUT_OF_MEMORY;
+ 	}
+@@ -692,7 +777,7 @@
+ 
+ 	memset(&data, 0, sizeof(data));
+ 	data.fd = fd;
+-	rfd = ioctl(ctx->fd, TEE_IOC_SHM_REGISTER_FD, &data);
++	rfd = teec_request(ctx->fd, TEE_IOC_SHM_REGISTER_FD, &data);
+ 	if (rfd < 0)
+ 		return TEEC_ERROR_BAD_PARAMETERS;
+ 
+@@ -728,9 +813,9 @@
+ 	if (fd < 0)
+ 		return TEEC_ERROR_OUT_OF_MEMORY;
+ 	dma_buf = dma_buf_get(fd);
+-	close(fd);
++	close_fd(fd);
+ 
+-	if (!dma_buf) {
++	if (IS_ERR_OR_NULL(dma_buf)) {
+ 		shm->id = -1;
+ 		return TEEC_ERROR_OUT_OF_MEMORY;
+ 	}
+@@ -758,7 +843,7 @@
+ 	}
+ 
+ 	if (shm->registered_fd >= 0)
+-		close(shm->registered_fd);
++		close_fd(shm->registered_fd);
+ 
+ 	shm->id = -1;
+ 	shm->priv = NULL;
+--- a/tee/tee_core.c
++++ b/tee/tee_core.c
+@@ -975,7 +975,7 @@
+ 	return match_data->match(match_data->vers, match_data->data);
+ }
+ 
+-struct tee_context *tee_client_open_context(struct tee_context *start,
++struct tee_context *isee_client_open_context(struct tee_context *start,
+ 			int (*match)(struct tee_ioctl_version_data *,
+ 				const void *),
+ 			const void *data, struct tee_ioctl_version_data *vers)
+@@ -1005,23 +1005,23 @@
+ 	put_device(put_dev);
+ 	return ctx;
+ }
+-EXPORT_SYMBOL_GPL(tee_client_open_context);
++EXPORT_SYMBOL_GPL(isee_client_open_context);
+ 
+-void tee_client_close_context(struct tee_context *ctx)
++void isee_client_close_context(struct tee_context *ctx)
+ {
+ 	teedev_close_context(ctx);
+ }
+-EXPORT_SYMBOL_GPL(tee_client_close_context);
++EXPORT_SYMBOL_GPL(isee_client_close_context);
+ 
+-void tee_client_get_version(struct tee_context *ctx,
++void isee_client_get_version(struct tee_context *ctx,
+ 			struct tee_ioctl_version_data *vers)
+ {
+ 	ctx->teedev->desc->ops->get_version(ctx->teedev, vers);
+ }
+-EXPORT_SYMBOL_GPL(tee_client_get_version);
++EXPORT_SYMBOL_GPL(isee_client_get_version);
+ 
+ 
+-int tee_client_open_session(struct tee_context *ctx,
++int isee_client_open_session(struct tee_context *ctx,
+ 			struct tee_ioctl_open_session_arg *arg,
+ 			struct tee_param *param)
+ {
+@@ -1029,17 +1029,17 @@
+ 		return -EINVAL;
+ 	return ctx->teedev->desc->ops->open_session(ctx, arg, param);
+ }
+-EXPORT_SYMBOL_GPL(tee_client_open_session);
++EXPORT_SYMBOL_GPL(isee_client_open_session);
+ 
+-int tee_client_close_session(struct tee_context *ctx, u32 session)
++int isee_client_close_session(struct tee_context *ctx, u32 session)
+ {
+ 	if (!ctx->teedev->desc->ops->close_session)
+ 		return -EINVAL;
+ 	return ctx->teedev->desc->ops->close_session(ctx, session);
+ }
+-EXPORT_SYMBOL_GPL(tee_client_close_session);
++EXPORT_SYMBOL_GPL(isee_client_close_session);
+ 
+-int tee_client_invoke_func(struct tee_context *ctx,
++int isee_client_invoke_func(struct tee_context *ctx,
+ 			struct tee_ioctl_invoke_arg *arg,
+ 			struct tee_param *param)
+ {
+@@ -1047,13 +1047,13 @@
+ 		return -EINVAL;
+ 	return ctx->teedev->desc->ops->invoke_func(ctx, arg, param);
+ }
+-EXPORT_SYMBOL_GPL(tee_client_invoke_func);
++EXPORT_SYMBOL_GPL(isee_client_invoke_func);
+ 
+ static int __init tee_init(void)
+ {
+ 	int rc;
+ 
+-	tee_class = class_create(THIS_MODULE, "isee_tee");
++	tee_class = class_create("isee_tee");
+ 	if (IS_ERR(tee_class)) {
+ 		IMSG_ERROR("couldn't create class\n");
+ 		return PTR_ERR(tee_class);
+--- a/tee/tee_shm.c
++++ b/tee/tee_shm.c
+@@ -82,7 +82,7 @@
+ }
+ #endif
+ 
+-static void *tee_shm_op_kmap(struct dma_buf *dmabuf, unsigned long pgnum)
++static void *__maybe_unused tee_shm_op_kmap(struct dma_buf *dmabuf, unsigned long pgnum)
+ {
+ 	return NULL;
+ }
+@@ -105,7 +105,9 @@
+ 	.map_dma_buf = tee_shm_op_map_dma_buf,
+ 	.unmap_dma_buf = tee_shm_op_unmap_dma_buf,
+ 	.release = tee_shm_op_release,
+-#if KERNEL_VERSION(4, 19, 0) <= LINUX_VERSION_CODE
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 1, 0)
++/* No legacy kmap callback. */
++#elif KERNEL_VERSION(4, 19, 0) <= LINUX_VERSION_CODE
+ 	.map = tee_shm_op_kmap,
+ #elif KERNEL_VERSION(4, 14, 0) <= LINUX_VERSION_CODE
+ 	.map_atomic = tee_shm_op_kmap_atomic,
+--- a/teei_fp/fp_func.c
++++ b/teei_fp/fp_func.c
+@@ -208,7 +208,7 @@
+ 		return result;
+ 
+ 	driver_class = NULL;
+-	driver_class = class_create(THIS_MODULE, DEV_NAME);
++	driver_class = class_create(DEV_NAME);
+ 	if (IS_ERR(driver_class)) {
+ 		result = -ENOMEM;
+ 		IMSG_ERROR("class_create failed %d.\n", result);
+--- a/tz_dcih/tz_dcih.c
++++ b/tz_dcih/tz_dcih.c
+@@ -185,6 +185,10 @@
+ 	return 0;
+ }
+ 
++unsigned long tz_get_share_buffer(unsigned int driver_id);
++int tz_notify_driver(unsigned int driver_id);
++int tz_wait_for_notification(unsigned int driver_id);
++
+ unsigned long tz_get_share_buffer(unsigned int driver_id)
+ {
+ 	struct dcih_reg_info *info;
+--- a/tz_driver/backward_driver.c
++++ b/tz_driver/backward_driver.c
+@@ -110,8 +110,8 @@
+ 
+ static int reetime_handle(struct NQ_entry *entry)
+ {
+-	struct timespec tp;
+-	struct timeval tv;
++	struct timespec64 tp;
++	struct timespec64 tv;
+ 	int tv_sec;
+ 	int tv_usec;
+ 	unsigned long long block_p = 0;
+@@ -122,13 +122,13 @@
+ 	block_p = entry->block_p;
+ 
+ 	if (time_type == GET_UPTIME) {
+-		get_monotonic_boottime(&tp);
++		ktime_get_boottime_ts64(&tp);
+ 		tv_sec = tp.tv_sec;
+ 		tv_usec = tp.tv_nsec/1000;
+ 	} else {
+-		do_gettimeofday(&tv);
++		ktime_get_real_ts64(&tv);
+ 		tv_sec = tv.tv_sec;
+-		tv_usec = tv.tv_usec;
++		tv_usec = tv.tv_nsec / NSEC_PER_USEC;
+ 	}
+ 
+ 	retVal = add_work_entry(SMC_CALL_TYPE, N_INVOKE_T_NQ, 0, 0, 0);
+--- a/tz_driver/include/teei_id.h
++++ b/tz_driver/include/teei_id.h
+@@ -90,7 +90,7 @@
+ {
+ 	if (boot_soter_flag == START_STATUS) {
+ #ifdef CONFIG_ARM64
+-		__flush_dcache_area((void *)start, (end - start));
++		dcache_clean_inval_poc(start, end);
+ #else
+ 		__cpuc_flush_dcache_area((void *)start, (end - start));
+ #endif
+--- a/tz_driver/teei_client_main.c
++++ b/tz_driver/teei_client_main.c
+@@ -181,12 +181,12 @@
+ 
+ 
+ static unsigned int teei_flags;
++static DEFINE_MUTEX(teei_init_lock);
++static bool teei_init_failed;
+ static dev_t teei_config_device_no;
+ static struct cdev teei_config_cdev;
+ static struct class *config_driver_class;
+ 
+-struct timeval stime;
+-struct timeval etime;
+ struct task_struct *teei_switch_task;
+ struct task_struct *teei_bdrv_task;
+ struct task_struct *teei_log_task;
+@@ -194,7 +194,6 @@
+ static dev_t teei_client_device_no;
+ static struct cdev teei_client_cdev;
+ 
+-DEFINE_KTHREAD_WORKER(ut_fastcall_worker);
+ 
+ 
+ static struct tz_driver_state *tz_drv_state;
+@@ -679,54 +678,54 @@
+ 	int retVal = 0;
+ 	struct init_param param;
+ 	unsigned int teei_ta_flags;
++	unsigned int i;
+ 
+ 	switch (cmd) {
+ 
+ 	case TEEI_CONFIG_IOCTL_INIT_TEEI:
+-		if (teei_flags != 1) {
+-			long res;
+-			int i;
+-
+-			res = copy_from_user(&param, (void *)arg,
+-					sizeof(struct init_param));
+-			if (res) {
+-				IMSG_ERROR("failed to copy from user\n");
+-				retVal = -EINVAL;
+-				goto err;
+-			}
++		if (copy_from_user(&param, (void __user *)arg, sizeof(param)))
++			return -EFAULT;
++		if (param.uuid_count > MAX_DRV_UUIDS)
++			return -EINVAL;
++		for (i = 0; i < param.uuid_count; i++)
++			if (!memchr(param.uuids[i], '\0', sizeof(param.uuids[i])))
++				return -EINVAL;
+ 
++		mutex_lock(&teei_init_lock);
++		if (teei_init_failed) {
++			retVal = -EIO;
++			goto init_done;
++		}
++		if (!teei_flags) {
+ 			retVal = init_teei_framework();
+-
+-			TEEI_BOOT_FOOTPRINT(
+-				teei_boot_error_to_string(retVal));
+-
+-			teei_flags = 1;
+-
+-			TEEI_BOOT_FOOTPRINT("TEEI start to load driver TAs");
+-			if (param.uuid_count > MAX_DRV_UUIDS) {
+-				IMSG_ERROR("TEEI uuid_count is invalid(%u)!\n",
+-					(unsigned int)(param.uuid_count));
+-				return -EINVAL;
++			TEEI_BOOT_FOOTPRINT(teei_boot_error_to_string(retVal));
++			if (retVal != TEEI_BOOT_OK) {
++				/* A partial framework startup cannot be repeated safely. */
++				teei_init_failed = true;
++				retVal = -EIO;
++				goto init_done;
+ 			}
+ 
+ 			teei_ta_flags = param.flag;
+ 			for (i = 0; i < param.uuid_count; i++) {
+-				if ((teei_ta_flags >> i) & (0x01))
+-					tz_load_ta_by_str(param.uuids[i]);
++				if ((teei_ta_flags >> i) & 1)
++					retVal = tz_load_ta_by_str(param.uuids[i]);
+ 				else
+-					tz_load_drv_by_str(param.uuids[i]);
++					retVal = tz_load_drv_by_str(param.uuids[i]);
++				if (retVal) {
++					IMSG_ERROR("TEEI startup entry %u failed: %d\n", i, retVal);
++					teei_init_failed = true;
++					retVal = -EIO;
++					goto init_done;
++				}
+ 			}
+-
+-			param.flag = teei_flags;
+-
+-			TEEI_BOOT_FOOTPRINT("TEEI end of load driver TAs");
+-
+-			res = copy_to_user((void *)arg, &param,
+-					sizeof(struct init_param));
+-			if (res)
+-				IMSG_ERROR("failed to copy to user\n");
++			teei_flags = 1;
+ 		}
+-
++		param.flag = teei_flags;
++		if (copy_to_user((void __user *)arg, &param, sizeof(param)))
++			retVal = -EFAULT;
++init_done:
++		mutex_unlock(&teei_init_lock);
+ 		break;
+ 	case TEEI_CONFIG_IOCTL_UNLOCK:
+ 		complete(&boot_decryto_lock);
+@@ -736,7 +735,6 @@
+ 			retVal = -EINVAL;
+ 	}
+ 
+-err:
+ 	return retVal;
+ }
+ 
+@@ -830,7 +828,7 @@
+ 		return retVal;
+ 	}
+ 
+-	config_driver_class = class_create(THIS_MODULE, TEEI_CONFIG_DEV);
++	config_driver_class = class_create(TEEI_CONFIG_DEV);
+ 	if (IS_ERR(config_driver_class)) {
+ 		retVal = -ENOMEM;
+ 		IMSG_ERROR("class_create failed %x\n", retVal);
+@@ -975,10 +973,9 @@
+ 	return 0;
+ }
+ 
+-static int teei_remove(struct platform_device *pdev)
++static void teei_remove(struct platform_device *pdev)
+ {
+ 	remove_sysfs(pdev);
+-	return 0;
+ }
+ 
+ static const struct of_device_id teei_of_ids[] = {
+@@ -1051,7 +1048,7 @@
+ 		goto del_pdev;
+ 	}
+ 
+-	driver_class = class_create(THIS_MODULE, TEEI_CLIENT_DEV);
++	driver_class = class_create(TEEI_CLIENT_DEV);
+ 	if (IS_ERR(driver_class)) {
+ 		ret_code = -ENOMEM;
+ 		IMSG_ERROR("class_create failed %x\n", ret_code);
+--- a/tz_driver/tz_log.c
++++ b/tz_driver/tz_log.c
+@@ -1,3 +1,4 @@
++#include <linux/panic_notifier.h>
+ // SPDX-License-Identifier: GPL-2.0
+ /*
+  * Copyright (c) 2015-2019, MICROTRUST Incorporated
+--- a/tz_vfs/vfsFun.c
++++ b/tz_vfs/vfsFun.c
+@@ -279,7 +279,7 @@
+ 	if (result < 0)
+ 		return result;
+ 
+-	driver_class = class_create(THIS_MODULE, "tz_vfs");
++	driver_class = class_create("tz_vfs");
+ 
+ 	if (IS_ERR(driver_class)) {
+ 		result = -ENOMEM;
+--- a/ut_keymaster/ut_keymaster.c
++++ b/ut_keymaster/ut_keymaster.c
+@@ -154,7 +154,7 @@
+ 		return result;
+ 
+ 	driver_class = NULL;
+-	driver_class = class_create(THIS_MODULE, DEV_NAME);
++	driver_class = class_create(DEV_NAME);
+ 	if (IS_ERR(driver_class)) {
+ 		result = -ENOMEM;
+ 		IMSG_ERROR("ut_keymaster class_create failed %d.\n", result);

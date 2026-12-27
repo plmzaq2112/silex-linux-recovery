@@ -14,6 +14,20 @@ import storage_tools
 
 
 class StorageToolsTests(unittest.TestCase):
+    def test_f2fs_inline_mount_fallback_stays_readonly(self):
+        for result in (0, 32):
+            with self.subTest(result=result), patch.object(storage_tools.subprocess, "run") as run:
+                run.return_value.returncode = result
+                options = storage_tools.mount_storage("/dev/userdata", "/mnt/data", "f2fs", True, True)
+                self.assertEqual(run.call_args_list[0].args[0][4], "ro,nodev,nosuid,noexec,norecovery,inlinecrypt")
+                if result:
+                    self.assertEqual(run.call_count, 2)
+                    self.assertEqual(run.call_args.args[0][4], "ro,nodev,nosuid,noexec,norecovery")
+                    self.assertTrue(run.call_args.kwargs["check"])
+                else:
+                    self.assertEqual(run.call_count, 1)
+                    self.assertTrue(options.endswith(",inlinecrypt"))
+
     def test_mount_aliases_and_escaped_paths_remain_busy(self):
         text = "22 1 179:41 / /mnt/data rw,noatime - f2fs /dev/alias rw\n23 1 179:41 /a /tmp/some\\040path ro - f2fs /dev/other ro"
         mounted = storage_tools.mounts("179:41", text)

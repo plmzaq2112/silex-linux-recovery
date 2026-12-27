@@ -360,3 +360,14 @@ Android 开机验证仍为 null。本次未进入安装、卸载 userdata 或 mk
 最终首页测量 10 次刷新，实际写 1,351,296 字节，相对整屏 47,104,000 字节减少 97.13%，
 平均绘制约 25.898ms。该测量包含当前 JSON 核对和首页内容，不与早期 18.943ms 数字
 作受控性能对比，也不代表动画帧率。
+
+## 当前开发版本的验收记录
+
+| 项目 | 已核对的证据 | 待验证 |
+| --- | --- | --- |
+| Files 与终端 | 实机查看文件排序、刷新和终端界面，见 `dist/ui-review-development/files-refresh.png` 和 `dist/ui-pwm-development/terminal.png` | 扩大屏幕和输入设备覆盖 |
+| 截图与 USB 文件传输 | 实机 BMP 可在 Windows 解码。新版 ADB 双向传输哈希一致，见 `dist/ui-storage-development/device-screenshot.bmp` 和 `dist/ui-sync-development/transfer-check.json` | 在 Windows 下重新核对发布镜像的完整流程 |
+| 半息屏 | 实机 PWM 降至 18，唤醒回到 52，手动熄屏为 0，见 `dist/ui-pwm-development/device-pwm.log` | TEEI 实验镜像的启动回归 |
+| Sideload 与双清 | crDroid Sideload 实机安装通过，见 `dist/ui-idle-development/ui-install-result.json`。双清覆盖本地回归 | 双清实机执行 |
+| 安装结果页重启 | 本地 UI 测试覆盖成功以及不匹配结果。实机从常规重启菜单进入 Android，见 `dist/ui-idle-development/android-boot-result.json` | 从安装成功页直接重启并确认主系统启动 |
+| System 与加密 | 实机 liblp 只读挂载，独立 ISO 9660、LUKS2 和 fscrypt 测试卷通过。详见 [加密兼容性](USERDATA-ENCRYPTION.md) | 已安装 Linux System 卷、TEE 通信、Android PIN 同步和 userdata 解密 |

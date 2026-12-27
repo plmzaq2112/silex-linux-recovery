@@ -27,11 +27,14 @@ def main():
     parser.add_argument("--target", choices=("boot",), help="explicit IMG target; no filename inference")
     parser.add_argument("source", nargs="?")
     parser.add_argument("--format-data", action="store_true")
+    parser.add_argument("--wipe-cache", action="store_true")
     parser.add_argument("--replace-super", action="store_true")
     parser.add_argument("--check", action="store_true", help="only preflight a sideload package")
     parser.add_argument("--file-identity", help="dev:inode:size:mtime_ns captured by the confirmation page")
     parser.add_argument("--require-confirm", action="store_true", help="wait for the UI after successful preflight")
     args = parser.parse_args()
+    if args.wipe_cache and (args.operation != "sideload" or not args.format_data or args.check or args.replace_super or not args.require_confirm):
+        parser.error("Double wipe requires confirmed sideload with userdata formatting")
     if args.operation.startswith("image-") and (not args.target or not args.file_identity):
         parser.error("IMG tasks require an explicit target and reviewed file identity")
     if args.operation not in ("sideload", "system-mount", "system-unmount") and not args.source:
@@ -72,6 +75,8 @@ def main():
             command.append("--check")
         if args.format_data:
             command.append("--format-data")
+        if args.wipe_cache:
+            command.append("--wipe-cache")
         if args.replace_super:
             command.append("--replace-super")
         if args.source:
@@ -79,7 +84,7 @@ def main():
         if args.operation == "sideload" and args.require_confirm:
             command.append("--require-confirm")
     with operation_lock():
-        task = Task(args.operation, args.source or ("Android super" if args.operation.startswith("system-") else "USB sideload"))
+        task = Task(args.operation, args.source or ("System storage (super)" if args.operation.startswith("system-") else "USB sideload"))
         task.update(check_only=args.check or args.operation in ("check", "image-check", "inspect"),
                     result_kind="preflight" if args.check or args.operation in ("check", "image-check") else args.operation)
         if args.operation.startswith("image-"):
@@ -92,6 +97,8 @@ def main():
             options = "Check only" + (" (clean-install validation)" if args.format_data else "")
         elif args.operation in ("install", "sideload"):
             options = f"Data: {'erase' if args.format_data else 'preserve'}; Silex overwrite: {'yes' if args.replace_super else 'no'}"
+            if args.wipe_cache:
+                options = "Erase userdata and cache"
         else:
             options = ""
         if not args.operation.startswith("image-"):

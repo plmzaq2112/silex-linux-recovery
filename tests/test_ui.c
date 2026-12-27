@@ -14,7 +14,53 @@ static void write_task_fixture(const char *path, const char *identity, const cha
     assert(fclose(file) == 0);
 }
 
+static void check_files_navigation(void) {
+    char directory[] = "/tmp/silex-files-test-XXXXXX";
+    assert(mkdtemp(directory));
+    char folder[PATH_MAX], small[PATH_MAX], large[PATH_MAX];
+    snprintf(folder, sizeof(folder), "%s/folder", directory);
+    snprintf(small, sizeof(small), "%s/z-small", directory);
+    snprintf(large, sizeof(large), "%s/a-large", directory);
+    assert(mkdir(folder, 0700) == 0);
+    int fd = open(small, O_CREAT | O_EXCL | O_WRONLY, 0600);
+    assert(fd >= 0 && ftruncate(fd, 10) == 0 && close(fd) == 0);
+    fd = open(large, O_CREAT | O_EXCL | O_WRONLY, 0600);
+    assert(fd >= 0 && ftruncate(fd, 100) == 0 && close(fd) == 0);
+
+    ui_files_open(directory);
+    assert(g_file_count == 3 && !strcmp(g_files[0].name, "folder"));
+    assert(!strcmp(g_files[1].name, "a-large"));
+    ui_files_next_sort();
+    assert(!strcmp(g_files[1].name, "z-small"));
+    ui_files_next_sort();
+    assert(!strcmp(g_files[1].name, "z-small"));
+    ui_file_select(1);
+    assert(!strcmp(g_selected, small));
+    g_file_dialog = 0;
+    ui_files_next_sort();
+    assert(!strcmp(g_files[1].name, "a-large"));
+    assert(unlink(small) == 0);
+    int history_before_refresh = g_history_count;
+    ui_files_refresh();
+    assert(g_file_count == 2 && g_file_sort == 3 && g_history_count == history_before_refresh);
+    ui_file_select(0);
+    assert(!strcmp(g_directory, folder));
+    ui_files_history(-1);
+    assert(!strcmp(g_directory, directory));
+    ui_files_history(1);
+    assert(!strcmp(g_directory, folder));
+    ui_files_history(-1);
+    ui_files_up();
+    ui_files_history(1);
+    assert(!strcmp(g_directory, "/tmp"));
+    g_file_sort = 0;
+    unlink(large);
+    rmdir(folder);
+    rmdir(directory);
+}
+
 int main(void) {
+    check_files_navigation();
     g_idle_sec = 60;
     g_view = VIEW_BUSY;
     g_task.active = 1;
@@ -94,6 +140,26 @@ int main(void) {
     g_busy_focus = 1;
     ui_busy_open();
     assert(!g_notice[0] && g_view == VIEW_BUSY && g_busy_focus == 0 && g_view_line == -1);
+    strcpy(g_task.id, first_id);
+    strcpy(g_task.operation, "install");
+    strcpy(g_task.phase, "SUCCEEDED");
+    strcpy(g_task.result_kind, "preflight");
+    assert(!ui_install_can_reboot());
+    ui_pages_key(KEY_VOLUMEDOWN);
+    assert(g_busy_focus == 2);
+    ui_pages_key(KEY_VOLUMEUP);
+    assert(g_busy_focus == 0);
+    strcpy(g_task.result_kind, "install");
+    assert(ui_install_can_reboot());
+    ui_pages_key(KEY_VOLUMEDOWN);
+    assert(g_busy_focus == 1);
+    strcpy(g_task.operation, "sideload");
+    assert(!ui_install_can_reboot());
+    strcpy(g_task.result_kind, "sideload");
+    assert(ui_install_can_reboot());
+    g_task.active = 1;
+    assert(!ui_install_can_reboot());
+    memset(&g_task, 0, sizeof(g_task));
     g_view = VIEW_HOME;
     struct input_dev input = { .fd = -1, .is_touch = 1, .touching = 1, .slot = 3 };
     g_vol_up = g_vol_dn = 1;
@@ -148,6 +214,16 @@ int main(void) {
     assert(g_storage_index == 1 && !g_storage_confirm);
     ui_storage_activate(8);
     assert(g_view == VIEW_HOME);
+    char system_path[] = "/tmp/silex-system-unit-XXXXXX";
+    int system_fixture = mkstemp(system_path);
+    assert(system_fixture >= 0);
+    assert(unlink(system_path) == 0);
+    assert(pwrite(system_fixture, "hsqs", 4, 0) == 4);
+    assert(!strcmp(ui_storage_format(system_fixture, 1), "SquashFS"));
+    assert(pwrite(system_fixture, "gDla", 4, 8192) == 4);
+    assert(!strcmp(ui_storage_format(system_fixture, 1), "liblp dynamic partitions"));
+    assert(!strcmp(ui_storage_format(system_fixture, 0), "SquashFS"));
+    close(system_fixture);
     char file_path[] = "/tmp/silex-ui-unit-XXXXXX";
     int fixture = mkstemp(file_path);
     assert(fixture >= 0);
@@ -178,7 +254,7 @@ int main(void) {
     ui_pages_key(KEY_VOLUMEDOWN);
     assert(g_busy_focus == 5);
     draw_busy();
-    assert(*(uint32_t *)(g_fb.back + 40 * g_fb.f.line_length + 600 * 4) == fb_px(C_CARD));
+    assert(*(uint32_t *)(g_fb.back + 40 * g_fb.f.line_length + 600 * 4) == fb_px(C_HIGH));
     g_task.active = 0;
     g_sleeping = 1;
     assert(touch_wake(300, 500));

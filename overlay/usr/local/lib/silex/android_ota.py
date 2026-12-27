@@ -304,12 +304,23 @@ def installation_lock():
         yield
 
 
-def run_archive(archive, check, replace_super, format_data=False):
+def run_archive(archive, check, replace_super, format_data=False, wipe_cache=False):
     with installation_lock(), task_session("check" if check else "install", getattr(archive, "filename", "Android ZIP")):
-        return _run_archive(archive, check, replace_super, format_data)
+        return _run_archive(archive, check, replace_super, format_data, wipe_cache)
 
 
-def _run_archive(archive, check, replace_super, format_data=False):
+def _run_archive(archive, check, replace_super, format_data=False, wipe_cache=False):
+    if wipe_cache:
+        require(format_data and not check and not replace_super,
+                "Double wipe requires an Android clean install without replacing Silex")
+        require(os.environ.get("SILEX_REQUIRE_CONFIRM") == "1",
+                "Double wipe requires final on-device confirmation")
+        with ExitStack() as probe:
+            super_device = open_device(probe, "super", 38, SUPER_SIZE)
+            from system_files import read_layout
+            require(any(part.name in ("system", "system_a") for part in read_layout(super_device)),
+                    "Double wipe requires an existing Android system")
+            check_cache_wipe(probe)
     started = monotonic()
     prefix, partitions, ranges = validate_archive(archive, format_data)
     check_cancel()
@@ -340,7 +351,10 @@ def _run_archive(archive, check, replace_super, format_data=False):
             check_cancel()
             if os.environ.get("SILEX_REQUIRE_CONFIRM") == "1":
                 wait_confirmation()
-            install_archive(archive, replace_super, format_data, prefix, partitions, ranges, vendor_image, expected)
+            if wipe_cache:
+                install_archive(archive, replace_super, format_data, prefix, partitions, ranges, vendor_image, expected, wipe_cache=True)
+            else:
+                install_archive(archive, replace_super, format_data, prefix, partitions, ranges, vendor_image, expected)
 
 
 def prepare_userdata_format(archive):
@@ -357,13 +371,27 @@ def prepare_userdata_format(archive):
     require(not mounts(number), "userdata is still mounted; formatting is unavailable")
 
 
-def install_archive(archive, replace_super, format_data, prefix, partitions, ranges, vendor_image, expected):
+def check_cache_wipe(stack):
+    require("silex.raw_cache_log=1" not in Path("/proc/cmdline").read_text().split(),
+            "Disable raw cache diagnostics before double wipe")
+    require(shutil.which("mkfs.ext4"), "Recovery does not contain mkfs.ext4")
+    cache = open_device(stack, "cache", 40, 432 << 20, write=True)
+    info = os.fstat(cache.fileno())
+    require(not mounts(f"{os.major(info.st_rdev)}:{os.minor(info.st_rdev)}"),
+            "Unmount cache before double wipe")
+    return cache
+
+
+def install_archive(archive, replace_super, format_data, prefix, partitions, ranges, vendor_image, expected, wipe_cache=False):
     require(not any(Path("/dev/mapper").glob("silex-files-*")),
             "Unmount OS in Files before installing Android")
     if format_data:
         prepare_userdata_format(archive)
     write_seconds = read_seconds = format_seconds = 0.0
     with ExitStack() as stack:
+        if wipe_cache:
+            with ExitStack() as probe:
+                check_cache_wipe(probe)
         recovery = open_device(stack, "recovery", 2, 64 << 20)
         recovery_range = [(0, 64 << 20)]
         recovery_before = digest_ranges(recovery, 0, recovery_range)
@@ -424,6 +452,15 @@ def install_archive(archive, replace_super, format_data, prefix, partitions, ran
                 userdata = open_device(stack, "userdata", 41, None)
                 userdata.seek(1024)
                 require(userdata.read(4) == b"\x10\x20\xf5\xf2", "F2FS userdata verification failed")
+                if wipe_cache:
+                    with ExitStack() as probe:
+                        check_cache_wipe(probe)
+                    print("Formatting Android cache as ext4", flush=True)
+                    subprocess.run(["mkfs.ext4", "-F", "-L", "cache", "/dev/mmcblk0p40"], check=True)
+                    with ExitStack() as probe:
+                        cache = open_device(probe, "cache", 40, 432 << 20)
+                        cache.seek(1080)
+                        require(cache.read(2) == b"\x53\xef", "ext4 cache verification failed")
                 format_seconds = monotonic() - started
             print(f"Writing {label}", flush=True)
             started = monotonic()

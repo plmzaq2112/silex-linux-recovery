@@ -15,8 +15,11 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--check", action="store_true")
 parser.add_argument("--replace-super", action="store_true")
 parser.add_argument("--format-data", action="store_true")
+parser.add_argument("--wipe-cache", action="store_true")
 parser.add_argument("--require-confirm", action="store_true")
 options = parser.parse_args()
+if options.wipe_cache and (not options.format_data or options.check or options.replace_super or not options.require_confirm):
+    parser.error("Double wipe requires confirmed sideload with userdata formatting")
 if not inherited_task():
     os.execv("/usr/local/sbin/silex-task", ["silex-task", "sideload", *sys.argv[1:]])
 state = Path("/run/silex-sideload")

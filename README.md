@@ -42,6 +42,8 @@ Files 可只读访问 Android 主系统，标准本地 ZIP 与无需 SD 卡的 s
 - `scripts/` - 构建、打包（`pack_boot_mainline.py`）与 AVB 签名脚本（`avbtool.py`）
 - `docs/BUILD.md` - 完整构建与刷入说明
 
+开发验收见 [UI 开发记录](docs/UI-DEVELOPMENT.md) 和 [存储加密兼容性](docs/USERDATA-ENCRYPTION.md)。本地构建产物集中在 `dist/`。
+
 ## 快速刷入
 
 从 [Releases](https://github.com/plmzaq2112/silex-linux-recovery/releases) 下载 `recovery.img`：

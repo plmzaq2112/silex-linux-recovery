@@ -57,6 +57,20 @@ def run_fsck(path, fs, repair):
         print("Filesystem repairs completed; reboot is required", flush=True)
 
 
+def mount_storage(device, target, fs, readonly, prefer_inline=False):
+    options = "ro,nodev,nosuid,noexec" if readonly else "rw,nodev,nosuid,noexec,noatime"
+    if readonly:
+        options += ",noload" if fs == "ext4" else ",norecovery"
+    command = ["mount", "-t", fs, "-o", options, device, str(target)]
+    if prefer_inline and readonly and fs == "f2fs":
+        inline_options = options + ",inlinecrypt"
+        result = subprocess.run(command[:3] + ["-o", inline_options] + command[5:])
+        if result.returncode == 0:
+            return inline_options
+    subprocess.run(command, check=True)
+    return options
+
+
 def operate(operation, label):
     if operation not in OPERATIONS or label not in PROFILE:
         raise ValueError("Filesystem action is outside the device profile")
@@ -91,10 +105,8 @@ def operate(operation, label):
                 if len(fields) >= 7 and unescape_mount(fields[4]) == str(target):
                     raise ValueError("Mountpoint is already occupied")
             readonly = operation == "mount-ro"
-            options = "ro,nodev,nosuid,noexec" if readonly else "rw,nodev,nosuid,noexec,noatime"
-            if readonly:
-                options += ",noload" if fs == "ext4" else ",norecovery"
-            subprocess.run(["mount", "-t", fs, "-o", options, f"/dev/mmcblk0p{index}", str(target)], check=True)
+            options = mount_storage(f"/dev/mmcblk0p{index}", target, fs, readonly,
+                                    prefer_inline=label == "userdata")
             print(f"Mounted {label} at {target} ({options})", flush=True)
         else:
             # O_EXCL prevents the kernel mounting or mapping this target while

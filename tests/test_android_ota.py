@@ -20,6 +20,16 @@ from android_lp import BLOCK, build_layout
 
 
 class AndroidOtaTests(unittest.TestCase):
+    def test_double_wipe_rejects_incompatible_modes_before_device_access(self):
+        with patch.object(ota, "open_device") as opened, patch.dict(os.environ, {"SILEX_REQUIRE_CONFIRM": "0"}):
+            for check, replace, format_data in ((True, False, True), (False, True, True), (False, False, False)):
+                with self.subTest(check=check, replace=replace, format_data=format_data):
+                    with self.assertRaisesRegex(ValueError, "requires an Android clean install"):
+                        ota._run_archive(None, check, replace, format_data, wipe_cache=True)
+            with self.assertRaisesRegex(ValueError, "requires final on-device confirmation"):
+                ota._run_archive(None, False, False, True, wipe_cache=True)
+            opened.assert_not_called()
+
     def test_format_preparation_refuses_zip_on_userdata_before_unmount(self):
         archive = SimpleNamespace(fp=SimpleNamespace(sideload_source=False, fileno=lambda: 12))
         with patch.object(ota, "open_device", return_value=SimpleNamespace(fileno=lambda: 11)), \
@@ -83,6 +93,9 @@ class AndroidOtaTests(unittest.TestCase):
                 with self.subTest(partition=name):
                     self.check_interrupted_install(name)
 
+    def test_double_wipe_retries_after_cache_format_failure(self):
+        self.check_interrupted_install("cache-format")
+
     def check_interrupted_install(self, interrupted_target):
         # Run the production write loop against regular files, with a torn
         # write injected at a specific offset. No device paths are opened.
@@ -102,7 +115,7 @@ class AndroidOtaTests(unittest.TestCase):
                 for name in ota.IMAGES:
                     archive.writestr(name + ".img", payloads[name])
 
-            fixtures = {name: directory / name for name in ("super", "recovery", "userdata", *ota.IMAGES)}
+            fixtures = {name: directory / name for name in ("super", "recovery", "userdata", "cache", *ota.IMAGES)}
             for file in fixtures.values():
                 file.write_bytes(b"original".ljust(BLOCK, b"\0"))
             with fixtures["recovery"].open("r+b") as recovery:
@@ -142,8 +155,21 @@ class AndroidOtaTests(unittest.TestCase):
 
             ranges = {name: [(0, BLOCK)] for name in dynamic}
             format_pending_failure = interrupted_target == "format"
+            cache_pending_failure = interrupted_target == "cache-format"
+            format_commands = []
             def format_fixture(command, **kwargs):
-                nonlocal format_pending_failure
+                nonlocal format_pending_failure, cache_pending_failure
+                format_commands.append(command[0])
+                if command[0] == "mkfs.ext4":
+                    self.assertEqual(command[-1], "/dev/mmcblk0p40")
+                    self.assertTrue(fixtures["boot"].read_bytes().startswith(b"original"))
+                    if cache_pending_failure:
+                        cache_pending_failure = False
+                        raise OSError("simulated interruption during cache format")
+                    with fixtures["cache"].open("r+b") as output:
+                        output.seek(1080)
+                        output.write(b"\x53\xef")
+                    return SimpleNamespace(returncode=0)
                 self.assertEqual(command[0], "mkfs.f2fs")
                 if format_pending_failure:
                     format_pending_failure = False
@@ -157,18 +183,26 @@ class AndroidOtaTests(unittest.TestCase):
                 return SimpleNamespace(returncode=0)
             with zipfile.ZipFile(package) as archive, patch.object(ota, "open_device", open_fixture), \
                  patch.object(ota, "prepare_userdata_format"), \
+                 patch.object(ota, "mounts", return_value=[]), \
                  patch.object(ota.shutil, "which", return_value="/fixture/mkfs.f2fs"), \
                  patch.object(ota.subprocess, "run", side_effect=format_fixture):
-                args = archive, True, interrupted_target == "format", prefix, partitions, ranges, vendor, expected
+                double_wipe = interrupted_target == "cache-format"
+                args = archive, not double_wipe, interrupted_target in ("format", "cache-format"), prefix, partitions, ranges, vendor, expected
+                if double_wipe:
+                    with fixtures["super"].open("r+b") as output:
+                        output.seek(4096)
+                        output.write(b"gDla")
                 with patch.object(ota, "write_all", interrupted_write):
                     expected_error = ValueError if interrupted_target == "readback" else OSError
                     expected_message = "readback mismatch" if interrupted_target == "readback" else "simulated interruption"
                     with self.assertRaisesRegex(expected_error, expected_message):
-                        ota.install_archive(*args)
+                        ota.install_archive(*args, wipe_cache=double_wipe)
                 self.assertEqual(recovery_before, recovery_hash())
                 if interrupted_target != "boot":
                     self.assertTrue(fixtures["boot"].read_bytes().startswith(b"original"))
-                ota.install_archive(*args)
+                ota.install_archive(*args, wipe_cache=double_wipe)
+                if double_wipe:
+                    self.assertEqual(format_commands, ["mkfs.f2fs", "mkfs.ext4"] * 2)
 
             super_data = fixtures["super"].read_bytes()
             self.assertEqual(prefix, super_data[:len(prefix)])
